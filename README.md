@@ -57,9 +57,13 @@ pip install -r requirements.txt
 python opps_generator_gui.py
 ```
 
-### Mac aplikacija (Apple M čip)
+### Mac aplikacija
 
-Sa GitHub-a, **Releases** → `OPPS_Generator_v17_Mac_arm64.zip`: raspakuj i
+Sa GitHub-a, **Releases**:
+- `OPPS_Generator_v17_Mac_arm64.zip` — Mac sa Apple M čipom (M1–M5)
+- `OPPS_Generator_v17_Mac_Intel.zip` — Mac sa Intel procesorom (macOS 10.15+)
+
+(Apple meni → About This Mac: „Chip: Apple M…“ ili „Processor: Intel…“.) Raspakuj i
 prevuci **OPPS Generator** u Applications. Python nije potreban. Podaci su u
 **Documents → OPPS Generator** (aplikacija ne piše u sebe). Prvo pokretanje:
 System Settings → Privacy & Security → „Open Anyway“ (aplikacija nije

@@ -81,8 +81,18 @@ jobs:
           retention-days: 30
 
   mac:
-    name: Mac (Apple M čip, arm64)
-    runs-on: macos-15
+    name: Mac ${{ matrix.naziv }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - naziv: arm64          # Apple M čip
+            runner: macos-15
+            arch: arm64
+          - naziv: Intel          # Intel procesor
+            runner: macos-15-intel
+            arch: x86_64
     steps:
       - uses: actions/checkout@v7
 
@@ -95,30 +105,42 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install "lxml>=4.6" reportlab matplotlib pyinstaller
 
+      - name: numpy za starije macOS (samo Intel)
+        if: matrix.arch == 'x86_64'
+        # pip bira numpy koji traži macOS 14; ova verzija radi od macOS 10.13
+        run: |
+          python -m pip download numpy==$(python -c "import numpy;print(numpy.__version__)") \
+            --platform macosx_10_13_x86_64 --only-binary=:all: --no-deps -d starinumpy
+          python -m pip install --force-reinstall --no-deps starinumpy/*.whl
+
       - name: Testovi
         run: python -m unittest discover -s tests -v
 
       - name: PyInstaller (.app)
         run: >
-          python -m PyInstaller --noconfirm --clean --windowed --target-arch arm64
+          python -m PyInstaller --noconfirm --clean --windowed --target-arch ${{ matrix.arch }}
           --name "OPPS Generator" --osx-bundle-identifier rs.opps.generator
           --add-data "$PWD/opps.xsd:."
           opps_generator_gui.py
 
       - name: Samoprovera gotove aplikacije
         run: |
-          file "dist/OPPS Generator.app/Contents/MacOS/OPPS Generator" | grep -q arm64
-          "dist/OPPS Generator.app/Contents/MacOS/OPPS Generator" --samotest "$PWD/samotest_mac.txt" || { cat samotest_mac.txt; exit 1; }
+          APP="dist/OPPS Generator.app"
+          file "$APP/Contents/MacOS/OPPS Generator" | grep -q ${{ matrix.arch }}
+          "$APP/Contents/MacOS/OPPS Generator" --samotest "$PWD/samotest_mac.txt" || { cat samotest_mac.txt; exit 1; }
           cat samotest_mac.txt
+          echo "Najstariji macOS koji traže biblioteke:"
+          find "$APP" -type f \( -name "*.so" -o -name "*.dylib" \) -print0 \
+            | xargs -0 -n1 sh -c 'otool -l "$0" | awk "/minos/{print \$2}" | head -1' | sort -V | uniq -c
 
       - name: Pakovanje (zip)
-        run: ditto -c -k --keepParent "dist/OPPS Generator.app" OPPS_Generator_v17_Mac_arm64.zip
+        run: ditto -c -k --keepParent "dist/OPPS Generator.app" OPPS_Generator_v17_Mac_${{ matrix.naziv }}.zip
 
       - uses: actions/upload-artifact@v7
         with:
-          name: OPPS_Generator_v17_Mac_arm64
+          name: OPPS_Generator_v17_Mac_${{ matrix.naziv }}
           path: |
-            OPPS_Generator_v17_Mac_arm64.zip
+            OPPS_Generator_v17_Mac_${{ matrix.naziv }}.zip
             samotest_mac.txt
           retention-days: 30
 
@@ -143,6 +165,7 @@ jobs:
           cp artefakti/OPPS_Generator_v17_64bit/dist/OPPS_Generator_v17_64bit.exe izdanje/
           cp artefakti/OPPS_Generator_v17_32bit/dist/OPPS_Generator_v17_32bit.exe izdanje/
           cp artefakti/OPPS_Generator_v17_Mac_arm64/OPPS_Generator_v17_Mac_arm64.zip izdanje/
+          cp artefakti/OPPS_Generator_v17_Mac_Intel/OPPS_Generator_v17_Mac_Intel.zip izdanje/
           cp artefakti/OPPS_Generator_v17_64bit/kreiranje_exe_uputstvo.txt izdanje/
           cat > beleske.md <<'BELESKE'
           ## OPPS Generator — Windows
@@ -157,15 +180,20 @@ jobs:
           - Pri prvom pokretanju Windows može da upozori („Windows protected your PC“): More info → Run anyway.
           - Oba .exe su prošla testove i samoproveru na Windows-u pre objavljivanja.
 
-          ## OPPS Generator — Mac (Apple M čip)
+          ## OPPS Generator — Mac
 
-          **OPPS_Generator_v17_Mac_arm64.zip** — za Mac sa M1/M2/M3/M4/M5 čipom.
+          | Fajl | Za koga |
+          |---|---|
+          | **OPPS_Generator_v17_Mac_arm64.zip** | Mac sa Apple M čipom (M1–M5) |
+          | **OPPS_Generator_v17_Mac_Intel.zip** | Mac sa Intel procesorom, macOS 10.15 ili noviji |
+
+          Koji imam? Apple meni → About This Mac: „Chip: Apple M…“ = arm64, „Processor: Intel…“ = Intel.
 
           - Raspakujte (dvoklik na zip) i prevucite **OPPS Generator** u Applications.
           - Podaci (baza, backup, log) su u **Documents → OPPS Generator**.
           - Prvo pokretanje: macOS kaže da ne može da proveri aplikaciju. Otvorite
             System Settings → Privacy & Security → dole „Open Anyway“.
-          - Aplikacija je prošla testove i samoproveru na Mac-u pre objavljivanja.
+          - Obe Mac verzije su prošle testove i samoproveru pre objavljivanja.
           BELESKE
           sed -i 's/^          //' beleske.md
           gh release create "$TAG" izdanje/* \
