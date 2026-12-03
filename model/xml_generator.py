@@ -1,7 +1,9 @@
-"""XML i HTML generator za OPPSS Generator.
+"""XML (ePorezi), HTML i PDF izveštaji za OPPSS Generator.
 
-Sadrži funkcije za generisanje XML prijava za ePorezi portal
-i HTML izveštaja za štampu.
+XML se pravi tačno po zvaničnoj šemi ``opps.xsd`` (nazivi i redosled polja,
+``RedniBroj``, izostavljena prazna neobavezna polja) i pre snimanja se proverava
+protiv te šeme. Ako bilo šta ne valja, XML se NE pravi, a korisnik dobija spisak
+grešaka sa rednim brojem i imenom unosa.
 """
 
 from __future__ import annotations
@@ -9,185 +11,241 @@ from __future__ import annotations
 import html
 import logging
 import os
-from typing import Any, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from lxml import etree
 
-from .database import Database
-from .validacije import get_xsd_schema
+from .database import Database, normalizuj_unos
+from .validacije import (VRSTE_PROMETA, get_xsd_schema, proveri_podnosioca,
+                         proveri_unos, datum_za_prikaz)
 
 logger = logging.getLogger(__name__)
 
-# Namespace za XML
 NS = "http://pid.purs.gov.rs"
 
+# Redosled i nazivi elemenata u PodaciOPrometu (opps.xsd, P.8–P.20):
+# (element, ključ u bazi, obavezan)
+POLJA_PROMETA: List[Tuple[str, str, bool]] = [
+    ("VrstaPrometa", "vrsta_prometa", True),
+    ("VrstaIdentifikatora", "vrsta_identifikatora", True),
+    ("IdentifikatorIzvrsiocaPrometa", "identifikator", True),
+    ("ImePrezimeNaziv", "ime_naziv", True),
+    ("OpstinaPrebivalista", "opstina", True),
+    ("Adresa", "adresa", True),
+    ("ElektronskaAdresa", "email_osobe", False),
+    ("Telefon", "telefon", True),
+    ("BrojPoljoprivrednogGazdinstva", "broj_gazdinstva", False),
+    ("NazivPoljoprivrednogGazdinstva", "naziv_gazdinstva", False),
+    ("IznosPrometa", "iznos_prometa", True),
+    ("DatumOd", "datum", True),
+    ("DatumDo", "datum_do", True),
+]
 
-def generisi_xml(db: Database, godina: str) -> str:
-    """Generiše XML prijavu za ePorezi portal.
+# Nazivi elemenata kako ih vidi korisnik (za poruke o greškama)
+NAZIVI_POLJA = {
+    "PIBJMBG": "PIB/JMBG podnosioca", "EPostaPodnosioca": "e-pošta podnosioca",
+    "TelefonPodnosioca": "telefon podnosioca", "JMBGPodnosioca": "JMBG podnosioca",
+    "RedniBroj": "redni broj", "VrstaPrometa": "vrsta prometa",
+    "VrstaIdentifikatora": "vrsta identifikatora",
+    "IdentifikatorIzvrsiocaPrometa": "JMBG/PIB/EBS", "ImePrezimeNaziv": "ime i prezime / naziv",
+    "OpstinaPrebivalista": "opština", "Adresa": "adresa", "ElektronskaAdresa": "e-pošta",
+    "Telefon": "telefon", "BrojPoljoprivrednogGazdinstva": "broj gazdinstva",
+    "NazivPoljoprivrednogGazdinstva": "naziv gazdinstva", "IznosPrometa": "iznos prometa",
+    "DatumOd": "datum OD", "DatumDo": "datum DO",
+}
 
-    Args:
-        db: Database objekat
-        godina: Godina za koju se generiše prijava
+
+class GreskaPrijave(Exception):
+    """XML nije napravljen; ``greske`` je spisak poruka za korisnika."""
+
+    def __init__(self, greske: List[str]) -> None:
+        super().__init__("\n".join(greske))
+        self.greske = greske
+
+
+def _opis_unosa(rb: int, o: Dict[str, Any]) -> str:
+    return "Unos br. %d (%s, %s)" % (rb, o.get("ime_naziv") or "bez imena", o.get("identifikator") or "?")
+
+
+def _el(roditelj: etree._Element, ime: str, tekst: Any) -> etree._Element:
+    e = etree.SubElement(roditelj, "{%s}%s" % (NS, ime))
+    e.text = str(tekst)
+    return e
+
+
+def napravi_xml_stablo(podnosilac: Dict[str, Any], unosi: List[Dict[str, Any]],
+                       godina: str) -> etree._Element:
+    """Pravi XML stablo po zvaničnoj šemi (bez provere)."""
+    root = etree.Element("{%s}PoreskaDeklaracija" % NS, nsmap={None: NS})
+    prijava = etree.SubElement(root, "{%s}OPPPSSPrijava" % NS)
+    podaci = etree.SubElement(prijava, "{%s}PodaciOPrijavi" % NS)
+
+    obrazac = etree.SubElement(podaci, "{%s}PodaciOObrascu" % NS)
+    _el(obrazac, "PoreskiPeriod", godina)
+
+    pod = etree.SubElement(podaci, "{%s}PodaciOPodnosiocu" % NS)
+    _el(pod, "PIBJMBG", (podnosilac.get("pib_jmbg") or "").strip())
+    _el(pod, "EPostaPodnosioca", (podnosilac.get("email") or "").strip())
+    _el(pod, "TelefonPodnosioca", (podnosilac.get("telefon") or "").strip())
+    _el(pod, "JMBGPodnosioca", (podnosilac.get("jmbg") or "").strip())
+
+    for rb, sirov in enumerate(unosi, start=1):
+        o = normalizuj_unos(sirov)
+        promet = etree.SubElement(podaci, "{%s}PodaciOPrometu" % NS)
+        _el(promet, "RedniBroj", rb)
+        for element, kljuc, obavezan in POLJA_PROMETA:
+            vrednost = o.get(kljuc, "")
+            if vrednost == "" and not obavezan:
+                continue  # prazna neobavezna polja se izostavljaju (šema ne dozvoljava prazna)
+            _el(promet, element, vrednost)
+    return root
+
+
+def _greske_seme(root: etree._Element, unosi: List[Dict[str, Any]]) -> List[str]:
+    """Proverava stablo protiv opps.xsd i prevodi greške u razumljive poruke."""
+    schema = get_xsd_schema()
+    # Ponovno parsiranje daje brojeve linija, pa se greška vezuje za unos.
+    tekst = etree.tostring(root, pretty_print=True)
+    doc = etree.fromstring(tekst)
+    if schema.validate(doc):
+        return []
+
+    prometi = doc.findall("{%s}OPPPSSPrijava/{%s}PodaciOPrijavi/{%s}PodaciOPrometu" % (NS, NS, NS))
+    pocetci = [(p.sourceline, i) for i, p in enumerate(prometi)]
+    poruke: List[str] = []
+    for err in schema.error_log:
+        indeks: Optional[int] = None
+        for linija, i in pocetci:
+            if linija <= err.line:
+                indeks = i
+        elem = err.path.rsplit("}", 1)[-1].split("[")[0] if err.path else ""
+        polje = NAZIVI_POLJA.get(elem, elem)
+        if indeks is not None and indeks < len(unosi):
+            poruke.append("%s — polje „%s“ ne odgovara šemi: %s"
+                          % (_opis_unosa(indeks + 1, unosi[indeks]), polje, err.message))
+        else:
+            poruke.append("Podaci prijave — polje „%s“ ne odgovara šemi: %s" % (polje, err.message))
+    return poruke
+
+
+def generisi_xml(db: Database, godina: Optional[str] = None) -> bytes:
+    """Pravi XML prijavu za izabranog podnosioca i godinu.
 
     Returns:
-        XML string
+        XML kao bajtovi (UTF-8, sa XML deklaracijom), spreman za snimanje.
 
     Raises:
-        ValueError: ako podnosioc nije registrovan ili XML ne prolazi XSD validaciju
+        GreskaPrijave: sa spiskom svih grešaka (podnosilac, unosi, šema).
+        FileNotFoundError: ako nema zvanične šeme opps.xsd.
     """
-    podnosioc = db.ucitaj_podnosioca()
-    if podnosioc is None:
-        raise ValueError(
-            f"Podnosioc za godinu {godina} nije registrovan. "
-            "Prvo registrujte podnosioca pre generisanja XML prijave."
-        )
-    ljudi = db.ucitaj_ljude()
+    godina = str(godina or db.godina or "")
+    podnosilac = db.ucitaj_podnosioca()
+    greske: List[str] = []
+    if podnosilac is None or not godina:
+        raise GreskaPrijave(["Nije izabran podnosilac i godina."])
 
-    # Kreiranje XML strukture
-    root = etree.Element(f"{{{NS}}}PoreskaDeklaracija")
-    prijava = etree.SubElement(root, f"{{{NS}}}OPPPSSPrijava")
-    podaci_prijavi = etree.SubElement(prijava, f"{{{NS}}}PodaciOPrijavi")
+    g, _ = proveri_podnosioca(podnosilac)
+    greske += ["Podnosilac „%s“: %s" % (podnosilac.get("naziv", ""), x) for x in g]
 
-    # Podaci o obrascu
-    podaci_obrasca = etree.SubElement(podaci_prijavi, f"{{{NS}}}PodaciOObrascu")
-    period = etree.SubElement(podaci_obrasca, f"{{{NS}}}PoreskiPeriod")
-    period.text = godina
+    unosi = db.ucitaj_ljude()
+    if not unosi:
+        greske.append("Nema nijednog unosa za %s. godinu — prijava mora imati bar jedan promet." % godina)
+    for rb, o in enumerate(unosi, start=1):
+        g, _ = proveri_unos(o, godina)
+        greske += ["%s: %s" % (_opis_unosa(rb, o), x) for x in g]
+    if greske:
+        raise GreskaPrijave(greske)
 
-    # Podaci o podnosiocu
-    podaci_podnosioca = etree.SubElement(podaci_prijavi, f"{{{NS}}}PodaciOPodnosiocu")
-    pib = etree.SubElement(podaci_podnosioca, f"{{{NS}}}PIBJMBG")
-    pib.text = podnosioc.get('pib_jmbg', '')
-    email = etree.SubElement(podaci_podnosioca, f"{{{NS}}}EPostaPodnosioca")
-    email.text = podnosioc.get('email', '')
-    telefon = etree.SubElement(podaci_podnosioca, f"{{{NS}}}TelefonPodnosioca")
-    telefon.text = podnosioc.get('telefon', '')
-    jmbg = etree.SubElement(podaci_podnosioca, f"{{{NS}}}JMBGPodnosioca")
-    jmbg.text = podnosioc.get('jmbg', '')
-
-    # Podaci o prometu
-    for osoba in ljudi:
-        podaci_prometa = etree.SubElement(podaci_prijavi, f"{{{NS}}}PodaciOPrometu")
-
-        vrsta_prometa = etree.SubElement(podaci_prometa, f"{{{NS}}}VrstaPrometa")
-        vrsta_prometa.text = str(osoba.get('vrsta_prometa', '1'))
-
-        vrsta_identifikatora = etree.SubElement(podaci_prometa, f"{{{NS}}}VrstaIdentifikatora")
-        vrsta_identifikatora.text = str(osoba.get('vrsta_identifikatora', '1'))
-
-        identifikator = etree.SubElement(podaci_prometa, f"{{{NS}}}Identifikator")
-        identifikator.text = str(osoba.get('identifikator', ''))
-
-        ime_naziv = etree.SubElement(podaci_prometa, f"{{{NS}}}ImeNaziv")
-        ime_naziv.text = str(osoba.get('ime_naziv', ''))
-
-        opstina = etree.SubElement(podaci_prometa, f"{{{NS}}}Opstina")
-        opstina.text = str(osoba.get('opstina', ''))
-
-        adresa = etree.SubElement(podaci_prometa, f"{{{NS}}}Adresa")
-        adresa.text = str(osoba.get('adresa', ''))
-
-        # EPosta je opcionalna - dodaj samo ako postoji
-        email_osobe = osoba.get('email_osobe', '')
-        if email_osobe:
-            email_el = etree.SubElement(podaci_prometa, f"{{{NS}}}EPosta")
-            email_el.text = str(email_osobe)
-
-        telefon_osobe = etree.SubElement(podaci_prometa, f"{{{NS}}}Telefon")
-        telefon_osobe.text = str(osoba.get('telefon', ''))
-
-        broj_gazdinstva = etree.SubElement(podaci_prometa, f"{{{NS}}}BrojGazdinstva")
-        broj_gazdinstva.text = str(osoba.get('broj_gazdinstva', ''))
-
-        naziv_gazdinstva = etree.SubElement(podaci_prometa, f"{{{NS}}}NazivGazdinstva")
-        naziv_gazdinstva.text = str(osoba.get('naziv_gazdinstva', ''))
-
-        datum = etree.SubElement(podaci_prometa, f"{{{NS}}}Datum")
-        datum.text = str(osoba.get('datum', ''))
-
-        datum_do = etree.SubElement(podaci_prometa, f"{{{NS}}}DatumDo")
-        datum_do.text = str(osoba.get('datum_do', ''))
-
-        iznos = etree.SubElement(podaci_prometa, f"{{{NS}}}IznosPrometa")
-        iznos.text = str(osoba.get('iznos_prometa', 0))
-
-    # Validacija
-    schema = get_xsd_schema()
-    if schema:
-        if not schema.validate(root):
-            raise ValueError("XML ne prolazi XSD validaciju")
-
-    return etree.tostring(root, pretty_print=True, encoding='unicode')
+    root = napravi_xml_stablo(podnosilac, unosi, godina)
+    greske = _greske_seme(root, unosi)
+    if greske:
+        raise GreskaPrijave(greske)
+    return etree.tostring(root, pretty_print=True, xml_declaration=True, encoding="UTF-8")
 
 
-def generisi_html_izvestaj(app: Any, db: Database, godina: str) -> str:
-    """Generiše HTML izveštaj za štampu.
+# ---------------------------------------------------------------------------
+# Uvoz XML prijave (zvanični format; prepoznaje i stari format iz v16)
+# ---------------------------------------------------------------------------
+_STARI_NAZIVI = {"Identifikator": "identifikator", "ImeNaziv": "ime_naziv", "Opstina": "opstina",
+                 "EPosta": "email_osobe", "BrojGazdinstva": "broj_gazdinstva",
+                 "NazivGazdinstva": "naziv_gazdinstva", "Datum": "datum"}
 
-    Args:
-        app: GUI aplikacija (može None za CLI)
-        db: Database objekat
-        godina: Godina za koju se generiše izveštaj
 
-    Returns:
-        HTML string
+def procitaj_xml_prijavu(putanja: str) -> Dict[str, Any]:
+    """Čita XML prijavu i vraća {"godina", "podnosilac", "unosi": [(oznaka, podaci)]}.
+
+    Raises:
+        ValueError: ako fajl nije OPPS prijava.
     """
+    parser = etree.XMLParser(resolve_entities=False, no_network=True)
+    root = etree.parse(putanja, parser).getroot()
+    if root.tag != "{%s}PoreskaDeklaracija" % NS:
+        raise ValueError("Fajl nije OPPS prijava (nema elementa PoreskaDeklaracija).")
+
+    def tekst(el: Optional[etree._Element], ime: str) -> str:
+        if el is None:
+            return ""
+        x = el.find("{%s}%s" % (NS, ime))
+        return (x.text or "").strip() if x is not None else ""
+
+    podaci = root.find("{%s}OPPPSSPrijava/{%s}PodaciOPrijavi" % (NS, NS))
+    if podaci is None:
+        raise ValueError("Fajl nema deo PodaciOPrijavi.")
+    obrazac = podaci.find("{%s}PodaciOObrascu" % NS)
+    pod = podaci.find("{%s}PodaciOPodnosiocu" % NS)
+    rezultat: Dict[str, Any] = {
+        "godina": tekst(obrazac, "PoreskiPeriod"),
+        "podnosilac": {"pib_jmbg": tekst(pod, "PIBJMBG"), "email": tekst(pod, "EPostaPodnosioca"),
+                       "telefon": tekst(pod, "TelefonPodnosioca"), "jmbg": tekst(pod, "JMBGPodnosioca")},
+        "unosi": [],
+    }
+    for i, p in enumerate(podaci.findall("{%s}PodaciOPrometu" % NS), start=1):
+        u = {kljuc: tekst(p, element) for element, kljuc, _ in POLJA_PROMETA}
+        for stari, kljuc in _STARI_NAZIVI.items():
+            if not u.get(kljuc):
+                u[kljuc] = tekst(p, stari)
+        rb = tekst(p, "RedniBroj") or str(i)
+        rezultat["unosi"].append(("Unos br. %s" % rb, u))
+    return rezultat
+
+
+# ---------------------------------------------------------------------------
+# HTML izveštaj
+# ---------------------------------------------------------------------------
+def generisi_html_izvestaj(app: Any, db: Database, godina: Optional[str] = None) -> str:
+    """HTML izveštaj za štampu (izabrani podnosilac i godina)."""
+    godina = str(godina or db.godina or "")
     ljudi = db.ucitaj_ljude()
     stat = db.statistika()
+    p = db.ucitaj_podnosioca() or {}
+    esc = lambda v: html.escape(str(v if v is not None else ""))
+    fmt = lambda n: format(int(n or 0), ",").replace(",", ".")
 
-    godina_esc = html.escape(godina)
-    ukupno_esc = html.escape(str(stat['ukupno']))
-    ukupan_iznos_esc = html.escape(str(stat['ukupan_iznos']))
+    redovi = "".join(
+        "<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s – %s</td>"
+        "<td class='br'>%s</td></tr>\n" % (
+            i, esc(VRSTE_PROMETA.get(o.get("vrsta_prometa"), "")), esc(o.get("identifikator")),
+            esc(o.get("ime_naziv")), esc(o.get("opstina")), esc(datum_za_prikaz(o.get("datum", ""))),
+            esc(datum_za_prikaz(o.get("datum_do", ""))), fmt(o.get("iznos_prometa")))
+        for i, o in enumerate(ljudi, start=1))
 
-    html_str = f"""<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>OPPSS Generator - Izveštaj {godina_esc}</title>
-    <style>
-        body {{ font-family: Arial, sans-serif; margin: 20px; }}
-        h1 {{ color: #333; }}
-        table {{ border-collapse: collapse; width: 100%; }}
-        th, td {{ border: 1px solid #ddd; padding: 8px; text-align: left; }}
-        th {{ background-color: #4CAF50; color: white; }}
-        tr:nth-child(even) {{ background-color: #f2f2f2; }}
-        .statistika {{ margin: 20px 0; }}
-    </style>
-</head>
-<body>
-    <h1>OPPSS Generator - Izveštaj {godina_esc}</h1>
-    <div class="statistika">
-        <p><strong>Ukupno unosa:</strong> {ukupno_esc}</p>
-        <p><strong>Ukupan iznos:</strong> {ukupan_iznos_esc}</p>
-    </div>
-    <table>
-        <tr>
-            <th>ID</th>
-            <th>Ime/Naziv</th>
-            <th>Opština</th>
-            <th>Datum</th>
-            <th>Iznos</th>
-        </tr>
-"""
-
-    for osoba in ljudi:
-        id_esc = html.escape(str(osoba.get('id', '')))
-        ime_esc = html.escape(str(osoba.get('ime_naziv', '')))
-        opstina_esc = html.escape(str(osoba.get('opstina', '')))
-        datum_esc = html.escape(str(osoba.get('datum', '')))
-        iznos_esc = html.escape(str(osoba.get('iznos_prometa', 0)))
-        html_str += f"""        <tr>
-            <td>{id_esc}</td>
-            <td>{ime_esc}</td>
-            <td>{opstina_esc}</td>
-            <td>{datum_esc}</td>
-            <td>{iznos_esc}</td>
-        </tr>
-"""
-
-    html_str += """    </table>
-</body>
-</html>"""
-
-    return html_str
+    return """<!DOCTYPE html>
+<html lang="sr"><head><meta charset="UTF-8">
+<title>OPPS izveštaj %(god)s — %(naziv)s</title>
+<style>
+ body { font-family: Arial, sans-serif; margin: 20px; }
+ table { border-collapse: collapse; width: 100%%; font-size: 13px; }
+ th, td { border: 1px solid #ccc; padding: 5px 7px; text-align: left; }
+ th { background: #eee; } td.br { text-align: right; }
+</style></head><body>
+<h1>OPPS izveštaj za %(god)s. godinu</h1>
+<p><strong>Podnosilac:</strong> %(naziv)s (%(pib)s)</p>
+<p><strong>Ukupno unosa:</strong> %(uk)s &nbsp; <strong>Ukupan iznos:</strong> %(iznos)s RSD</p>
+<table><tr><th>R.br</th><th>Vrsta prometa</th><th>JMBG/PIB/EBS</th><th>Ime / naziv</th>
+<th>Opština</th><th>Period</th><th>Iznos (RSD)</th></tr>
+%(redovi)s</table></body></html>""" % {
+        "god": esc(godina), "naziv": esc(p.get("naziv")), "pib": esc(p.get("pib_jmbg")),
+        "uk": esc(stat["ukupno"]), "iznos": fmt(stat["ukupan_iznos"]), "redovi": redovi}
 
 
 def _registruj_font_za_cirilicu() -> Tuple[str, str]:
@@ -249,7 +307,7 @@ def _registruj_font_za_cirilicu() -> Tuple[str, str]:
     return "Helvetica", "Helvetica-Bold"
 
 
-def generisi_pdf_izvestaj(db: Database, godina: str, fajl: str) -> None:
+def generisi_pdf_izvestaj(db: Database, godina: Optional[str], fajl: str) -> None:
     """Generiše pravi PDF izveštaj koristeći ReportLab.
 
     Args:
@@ -263,8 +321,10 @@ def generisi_pdf_izvestaj(db: Database, godina: str, fajl: str) -> None:
     from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
     from reportlab.lib.styles import getSampleStyleSheet
 
+    godina = str(godina or db.godina or "")
     ljudi = db.ucitaj_ljude()
     stat = db.statistika()
+    podnosilac = db.ucitaj_podnosioca() or {}
 
     font_obican, font_bold = _registruj_font_za_cirilicu()
 
@@ -279,7 +339,10 @@ def generisi_pdf_izvestaj(db: Database, godina: str, fajl: str) -> None:
     elements = []
 
     # Naslov
-    elements.append(Paragraph(f"OPPSS Generator - Izveštaj {godina}", styles['Title']))
+    elements.append(Paragraph(f"OPPS izveštaj za {html.escape(godina)}. godinu", styles['Title']))
+    elements.append(Paragraph("<b>Podnosilac:</b> %s (%s)" % (
+        html.escape(podnosilac.get("naziv", "")), html.escape(podnosilac.get("pib_jmbg", ""))),
+        styles['Normal']))
     elements.append(Spacer(1, 0.5*cm))
 
     # Statistika
@@ -288,14 +351,14 @@ def generisi_pdf_izvestaj(db: Database, godina: str, fajl: str) -> None:
     elements.append(Spacer(1, 0.5*cm))
 
     # Tabela
-    data = [["ID", "Ime/Naziv", "Opština", "Datum", "Iznos"]]
-    for osoba in ljudi:
+    data = [["R.br", "Ime/Naziv", "Opština", "Datum OD", "Iznos"]]
+    for rb, osoba in enumerate(ljudi, start=1):
         data.append([
-            str(osoba.get('id', '')),
+            str(rb),
             str(osoba.get('ime_naziv', '')),
             str(osoba.get('opstina', '')),
-            str(osoba.get('datum', '')),
-            str(osoba.get('iznos_prometa', 0))
+            datum_za_prikaz(osoba.get('datum', '')),
+            format(int(osoba.get('iznos_prometa') or 0), ",").replace(",", "."),
         ])
 
     table = Table(data, repeatRows=1)

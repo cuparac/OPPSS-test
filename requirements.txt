@@ -1,3 +1,6 @@
-lxml
+# Obavezno: XML i provera protiv opps.xsd
+lxml>=4.6
+# Grafikoni (tab "Grafikoni") — program radi i bez njega
 matplotlib
+# PDF izveštaj — program radi i bez njega
 reportlab

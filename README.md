@@ -1,281 +1,302 @@
-# OPPS Generator
+# OPPS Generator v17
 
-**Aplikacija za generisanje OPPS prijava (Обавештење о промету пољопривредних производа и секундарних сировина)**
+Program za unos podataka i pravljenje XML prijave **OPPS** (Obaveštenje o prometu
+poljoprivrednih proizvoda i sekundarnih sirovina) za portal **ePorezi** Poreske
+uprave Republike Srbije.
 
-![Version](https://img.shields.io/badge/verzija-16.0-blue)
-![Python](https://img.shields.io/badge/python-3.6+-green)
-![License](https://img.shields.io/badge/licence-MIT-orange)
+> Program nije zvanični alat Poreske uprave. Korisnik je odgovoran za ispravnost
+> unetih podataka.
 
 ---
 
 ## Sadržaj
 
-- [O projektu](#o-projektu)
-- [Funkcionalnosti](#funkcionalnosti)
+- [Šta je novo u v17](#šta-je-novo-u-v17)
 - [Instalacija](#instalacija)
-- [Korišćenje](#korišćenje)
-- [Struktura projekta](#struktura-projekta)
-- [Generisani fajlovi](#generisani-fajlovi)
-- [Kreiranje .exe fajla](#kreiranje-exe-fajla-portable)
-- [Starije verzije](#starije-verzije)
+- [Prvo pokretanje](#prvo-pokretanje)
+- [Svakodnevni rad](#svakodnevni-rad)
+- [Pravila za polja](#pravila-za-polja)
+- [Pravljenje XML prijave](#pravljenje-xml-prijave)
+- [Uvoz i izvoz](#uvoz-i-izvoz)
+- [Gde su podaci i backup](#gde-su-podaci-i-backup)
+- [Prečice](#prečice)
+- [Za programere](#za-programere)
 - [Rešavanje problema](#rešavanje-problema)
-- [Licenca](#licenca)
 
 ---
 
-## O projektu
+## Šta je novo u v17
 
-OPPS Generator je desktop i CLI aplikacija za generisanje XML fajlova namenjenih upload-u na portal **ePorezi** (Poreska uprava Republike Srbije). Aplikacija omogućava unos podataka o podnosiocu i izvršiocima prometa, validaciju unetih podataka, i generisanje XML fajla u skladu sa XSD semom.
+- **XML po zvaničnoj šemi.** Prethodne verzije pravile su XML po netačnoj šemi
+  koju portal ne bi prihvatio. Sada se XML pravi tačno po zvaničnoj šemi
+  `opps.xsd` i proverava se protiv nje pre snimanja.
+- **Svaki podnosilac ima svoje godine.** Na vrhu prozora biraš podnosioca, a zatim
+  jednu od njegovih godina.
+- **Jedna baza** (`podaci/opps.db`) u folderu programa. Podaci više ne „nestaju“
+  kada se program pokrene iz prečice.
+- **Greške se prijavljuju jasno**, npr. „Unos br. 37 (Petar Petrović): datum OD
+  nije ispravan“.
+- **Čuva se 30 backup-ova** umesto jednog.
+- Ispravljeni undo/redo, uvoz CSV/XML i provera datuma.
 
-**Verzija 16.0** donosi MVC arhitekturu: monolitni `gui.py` (2008 linija) razdvojen je na tri sloja — `model/` (baza, validacije, generator), `view/` (GUI komponente) i `controller.py` (business logika). Time je omogućeno testiranje logike bez GUI-a i lakše održavanje.
-
-Istorija svih verzija je u [CHANGELOG.md](CHANGELOG.md).
-
----
-
-## Funkcionalnosti
-
-### Validacija podataka
-- **JMBG** (13 cifara) - provera datuma i kontrolne cifre
-- **PIB** (9 cifara) - provera dužine
-- **EBS** (9 cifara) - provera dužine
-- **Datumi** - provera ispravnosti i redosleda (OD ≤ DO)
-- **Iznos** - provera pozitivnog celog broja
-- **Provera duplikata** - upozorenje ako postoji isti identifikator (ne blokira unos)
-
-### Vrste identifikatora
-| Tip | Opis | Dužina |
-|-----|------|--------|
-| JMBG | Jedinstveni matrični broj građana | 13 cifara |
-| PIB | Poreski identifikacioni broj | 9 cifara |
-| EBS | Jedinstveni broj subjekta | 9 cifara |
-
-### Vrste prometa
-| Šifra | Opis |
-|-------|------|
-| 1 | Unos prometa poljoprivrednih proizvoda i usluga |
-| 2 | Unos prometa sekundarnih sirovina |
-
-### Obavezna polja
-Vrsta prometa, identifikator (JMBG/PIB/EBS), ime i prezime / naziv, opština, adresa, telefon, datum OD, datum DO, iznos prometa.
-
-### Opciona polja
-E-posta osobe, broj poljoprivrednog gazdinstva, naziv poljoprivrednog gazdinstva.
-
-### Rad sa podacima
-- **SQLite baza** - po godinama, sa indeksima i UNIQUE constraint-om
-- **Više podnosioca** - selektor, dodavanje, brisanje, aktivni podnosilac
-- **CSV export / import** - izvoz i uvoz podataka (Excel)
-- **Pretraga** - po opštini, imenu, identifikatoru, iznosu, datumu
-- **Statistika** - ukupno po godini, vrsti prometa, opštini
-- **Napredni filteri** - po vrsti prometa, opštini, rasponu iznosa i datumu
-- **Sortiranje tabele** - klikom na zaglavlje kolone
-- **Paginacija** - 100 unosa po stranici
-- **Undo/Redo** - Ctrl+Z / Ctrl+Y
-- **Auto-backup** - backup baze pri svakom pokretanju
-- **Migracija** - automatska konverzija JSON → SQLite
-- **Drag & drop XML** - povlačenje XML fajla na prozor (Windows)
-
-### Prikaz i izveštaji
-- **Tabovi** - Svi unosi, Po opštini, Po vrsti prometa, Po datumu, Grafikoni
-- **Grafikoni** - Matplotlib bar/pie chart-ovi
-- **Dark theme** - tamna tema preko Alat menija
-- **Izveštaji** - HTML (za štampu), PDF (ReportLab), XML (za ePorezi)
-
-### Interfejs
-- **Kontekstni meni** - desni klik na red ili prazan prostor
-- **Dvoklik izmena** - brza izmena unosa iz tabele
-- **Kalendar** - widget za izbor datuma
+Detaljan spisak izmena je u [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
 ## Instalacija
 
-### Preduvodi
-- Python 3.6 ili noviji
-- `lxml`, `matplotlib`, `reportlab` paketi
+Potreban je **Python 3.10 ili noviji** sa python.org (novije verzije
+`reportlab` paketa ne rade na starijem Pythonu).
 
-### Instalacija na Ubuntu/Debian
-
-```bash
-git clone https://github.com/cuparac/OPPSS-test.git
-cd OPPSS-test
-sudo apt install -y python3-lxml python3-matplotlib python3-reportlab
-```
-
-### Instalacija na Windows/Mac
+> **macOS:** ugrađeni Python (`/usr/bin/python3`) ima zastareli Tk 8.5 i
+> prikazuje **prazan crn prozor**. Instaliraj Python sa python.org, koji
+> sadrži Tk 8.6.
 
 ```bash
-git clone https://github.com/cuparac/OPPSS-test.git
-cd OPPSS-test
 pip install -r requirements.txt
+python opps_generator_gui.py
 ```
+
+### Windows (.exe)
+
+Na Windows računaru: dvoklik na **`NAPRAVI_EXE.bat`** u folderu v17 (potreban
+je Python 3.13 samo na tom računaru). Nastaje jedan `.exe` koji radi bez
+Pythona. **64-bitni** `.exe` je preporučen; **32-bitni** radi i na 32-bitnom
+Windows-u, ali bez taba „Grafikoni“. Detalji:
+[kreiranje_exe_uputstvo.txt](kreiranje_exe_uputstvo.txt).
+
+`KorisnikouputstvoOPPSS.pdf` je zvanično uputstvo Poreske uprave za unos OPPS
+prijave na portalu ePorezi (tamo se predaje XML koji pravi ovaj program).
+
+Fajl **`opps.xsd` mora biti pored programa** ili spakovan u `.exe`. Bez njega
+program neće napraviti XML. To je namerno, da se ne bi napravio fajl koji
+portal odbije.
 
 ---
 
-## Korišćenje
+## Prvo pokretanje
 
-### GUI verzija (desktop)
+1. **Prenos podataka iz stare verzije.** Ako pored programa postoje fajlovi
+   `baza_2025.db`, `baza_2026.db`…, program nudi da ih prenese u novu bazu:
+   - unosi idu podnosiocu koji je bio *aktivan* u tom fajlu
+   - isti podnosilac iz više godina spaja se u jednog (po PIB/JMBG)
+   - stari fajlovi se ne menjaju, a isti fajl se ne prenosi dva puta
 
-```bash
-python opps_generator_gui_v16.py
-```
-
-**Prvi koraci (važno):**
-
-1. **Unesi podnosioca** — `Datoteka → Podaci o podnosiocu` (ili `Ctrl+P`).
-   Na praznoj bazi je dovoljno popuniti polja i kliknuti **Sacuvaj** — podnosilac
-   se kreira i automatski postaje aktivan. Bez podnosioca XML prijava ne može da
-   se generiše.
-2. **Dodaj unose** — `+ Dodaj unos` (ili `Ctrl+N`).
-3. **Generiši XML** — `GENERISI XML` (ili `Ctrl+G`), pa fajl uploaduj na ePorezi.
-
-**Prečice tastature:**
-| Prečica | Akcija |
-|---------|--------|
-| Ctrl+N | Novi unos |
-| Ctrl+D | Obriši unos |
-| Ctrl+G | Generiši XML |
-| Ctrl+P | Podaci o podnosiocu |
-| Ctrl+F | Pretraga |
-| Ctrl+Z / Ctrl+Y | Undo / Redo |
-| F1 | O aplikaciji |
-| Dvoklik | Izmeni unos |
-| Desni klik | Kontekstni meni |
-
-### CLI verzija (terminal/server)
-
-```bash
-python opps_generator_cli.py
-```
+   Stare baze iz drugog foldera prenose se preko **Alat → Prenesi staru bazu**.
+2. **Podnosilac.** Ako baza nema nijednog podnosioca, otvara se prozor
+   **Podnosioci**. Unesi podatke i klikni **Sačuvaj**. Novi podnosilac
+   automatski dobija tekuću godinu.
 
 ---
 
-## Struktura projekta
+## Svakodnevni rad
+
+| Radnja | Kako |
+|---|---|
+| Izbor podnosioca | padajuća lista **Podnosilac** na vrhu |
+| Izbor godine | padajuća lista **Godina** (samo godine izabranog podnosioca) |
+| Nova godina | dugme **+ Nova godina** |
+| Uklanjanje prazne godine | **Unos → Ukloni praznu godinu** (godina sa unosima ne može da se ukloni) |
+| Podaci o podnosiocu, novi podnosilac, brisanje | dugme **Podnosioci...** (Ctrl+P) |
+| Novi unos | **+ Dodaj unos** (Ctrl+N) |
+| Izmena unosa | dvoklik na red u tabeli |
+| Poništi / ponovi | **Unos → Poništi / Ponovi**, Ctrl+Z / Ctrl+Y (na Mac-u i Cmd+Z / Cmd+Shift+Z) |
+
+Tabela, statistika, izveštaji i XML uvek se odnose **samo na izabranog
+podnosioca i izabranu godinu**. Program pamti poslednji izbor.
+
+**Ponovni unos iste osobe:** kada se ukuca ceo JMBG koji već postoji kod tog
+podnosioca (u bilo kojoj godini), ime, opština, adresa i telefon se popunjavaju
+sami. Datumi i iznos se unose za novi period.
+
+**R.br** u tabeli je redni broj unosa. Isti broj se upisuje kao `RedniBroj`
+u XML, pa se greške iz XML provere lako pronalaze.
+
+---
+
+## Pravila za polja
+
+Pravila prate zvaničnu šemu i ono što portal prihvata pri ručnom unosu.
+
+**Unos (izvršilac prometa)**
+
+| Polje | Obavezno | Pravilo |
+|---|---|---|
+| Vrsta prometa | da | 1 = poljoprivredni proizvodi/usluge, 2 = sekundarne sirovine |
+| JMBG / PIB / EBS | da | JMBG 13 cifara (provera kontrolne cifre), PIB 9 cifara, EBS 9 cifara |
+| Ime i prezime / naziv, opština, adresa | da | najviše 255 znakova |
+| E-pošta | **ne** | ako je uneta, mora biti ispravna (bez naših slova i razmaka) |
+| Telefon | da | 6–15 cifara; razmaci, `+`, `-`, `/` se uklanjaju |
+| Broj i naziv gazdinstva | **ne** | popunjava se samo ako se unosi gazdinstvo |
+| Datum OD / DO | da | stvaran datum u izabranoj godini; DO ne može biti pre OD. Može se kucati samo ciframa (`01052025`), sa `/` ili sa tačkama |
+| Iznos prometa | da | pozitivan ceo broj (RSD) |
+
+JMBG ili PIB koji ne prolazi proveru kontrolne cifre daje **upozorenje**.
+Unos se tada može sačuvati samo uz potvrdu.
+
+**Podnosilac:** sva polja su obavezna, **uključujući e-poštu**. U XML
+prijavi polje `EPostaPodnosioca` je obavezno. Ako podaci podnosioca nisu
+potpuni, glavni prozor to prikazuje crvenim slovima.
+
+---
+
+## Pravljenje XML prijave
+
+**NAPRAVI XML PRIJAVU** (Ctrl+G ili Datoteka → Napravi XML prijavu):
+
+1. Program proverava podnosioca i sve unose. Ako postoji bilo kakva greška,
+   XML se **ne pravi**. Otvara se spisak svih grešaka, a svaka navodi redni
+   broj, ime i polje.
+2. XML se proverava protiv `opps.xsd`.
+3. Program pita gde da se snimi fajl. Predloženi folder je `prijave/` pored
+   programa, a ime je `OPPS_prijava_<podnosilac>_<godina>.xml`.
+
+Napravljeni fajl se uploaduje na ePorezi.
+
+> Pretpostavka: prijava se predaje za celu godinu (`PoreskiPeriod` = godina).
+> Ispravka već predate prijave (`IspravkaObavestenja`) za sada nije podržana.
+
+---
+
+## Uvoz i izvoz
+
+**Datoteka → Uvoz CSV / Uvezi XML prijavu** uvozi unose u *izabranog
+podnosioca i godinu*:
+
+- svaki red se proverava istim pravilima kao ručni unos
+- ako ijedan red ima grešku, **ne uvozi se ništa**, a prikazuje se spisak
+  grešaka po redovima
+- unosi koji već postoje se preskaču, pa ponovni uvoz istog fajla ne pravi
+  duplikate
+- pre uvoza se pravi backup
+
+**CSV format** (separator `;`, UTF-8; ovakav fajl pravi i **Izvoz CSV**):
 
 ```
-OPPSS-test/
-├── opps_generator_gui_v16.py    # Entry point (GUI)
-├── opps_generator_cli.py        # CLI verzija
-├── controller.py                # Controller — business logika
+vrsta_prometa;vrsta_identifikatora;identifikator;ime_naziv;opstina;adresa;email_osobe;telefon;broj_gazdinstva;naziv_gazdinstva;datum;datum_do;iznos_prometa
+1;1;0101990710008;Petar Petrović;Novi Sad;Glavna 1;;0601234567;;;01.03.2026;05.03.2026;15000
+```
+
+`vrsta_identifikatora`: 1 = JMBG, 0 = PIB, 5 = EBS. Datumi mogu biti u
+obliku `01.03.2026`, `01/03/2026` ili `2026-03-01`. Kolone `email_osobe`,
+`broj_gazdinstva` i `naziv_gazdinstva` mogu da se izostave.
+
+> Ako CSV otvaraš u Excel-u, Excel briše vodeće nule iz JMBG-a (npr.
+> `0101990…` postaje `101990…`). Kolonu `identifikator` formatiraj kao
+> **Tekst** pre snimanja.
+
+Izveštaji za štampu: **Datoteka → Izveštaj (HTML)** i **PDF izveštaj**.
+
+---
+
+## Gde su podaci i backup
+
+Sve je u folderu `podaci/` pored programa (otvara se preko **Alat → Otvori
+folder sa podacima**):
+
+| Putanja | Šta je |
+|---|---|
+| `podaci/opps.db` | baza (svi podnosioci, godine i unosi) |
+| `podaci/backup/` | automatski backup-ovi, poslednjih 30 |
+| `podaci/opps_generator.log` | dnevnik rada i grešaka |
+| `prijave/` | predloženi folder za XML prijave |
+
+Automatski backup se pravi:
+- pri svakom pokretanju
+- pre uvoza
+- pre brisanja svih unosa ili podnosioca
+- pre prenosa starih baza
+
+Ručni backup u izabrani folder (npr. na USB): **Datoteka → Backup baze**.
+
+**Vraćanje backup-a:** zatvori program, zameni `podaci/opps.db` željenim
+fajlom iz `podaci/backup/` (preimenuj ga u `opps.db`) i ponovo pokreni program.
+
+> Program je namenjen za **jednog korisnika na jednom računaru**. Bazu ne drži
+> na deljenom mrežnom disku i ne otvaraj program dva puta istovremeno.
+
+---
+
+## Prečice
+
+| Prečica | Radnja |
+|---|---|
+| Ctrl+N | novi unos |
+| Ctrl+D | obriši unos |
+| Ctrl+G | napravi XML prijavu |
+| Ctrl+P | podnosioci |
+| Ctrl+F | pretraga |
+| Ctrl+Z / Ctrl+Y | poništi / ponovi |
+| Enter (u formi) | sledeće polje; snimanje je na dugmetu **Sačuvaj** |
+| Dvoklik | izmena unosa |
+| Desni klik | kontekstni meni |
+
+---
+
+## Za programere
+
+### Struktura
+
+```
+v17/
+├── opps_generator_gui.py   # ulazna tačka
+├── controller.py           # poslovna logika (Controller, UndoStack)
+├── opps.xsd                # zvanična šema Poreske uprave
+├── NAPRAVI_EXE.bat         # pravljenje .exe na Windows-u (dvoklik)
 ├── model/
-│   ├── __init__.py
-│   ├── database.py              # SQLite operacije (CRUD, pretraga, statistika, CSV)
-│   ├── validacije.py            # JMBG, EBS, datum, ugrađena XSD šema
-│   └── xml_generator.py         # XML / HTML / PDF generator
+│   ├── putanje.py          # folder programa, podaci, backup, log, xsd
+│   ├── database.py         # SQLite: podnosilac, podnosilac_godina, unosi, meta; uvoz; prenos starih baza
+│   ├── validacije.py       # pravila polja (proveri_unos, proveri_podnosioca), JMBG/PIB, datumi
+│   └── xml_generator.py    # XML po opps.xsd, čitanje XML prijave, HTML/PDF izveštaj
 ├── view/
-│   ├── __init__.py
-│   ├── main_window.py           # Glavni prozor, tabovi, tabela
-│   ├── dialogs.py               # Prozori: filteri, podnosioc, pretraga, statistika
-│   └── widgets.py               # DatumEntry, Kalendar
-├── requirements.txt
-├── CHANGELOG.md
-├── README.md
-└── STATUS.md
+│   ├── main_window.py      # glavni prozor, forma za unos
+│   ├── dialogs.py          # podnosioci, greške, filteri, pretraga, statistika, duplikat
+│   └── widgets.py          # polje za datum, kalendar
+└── tests/test_v17.py       # testovi
 ```
 
-### Arhitektura
-
-```
-Korisnik → View (klik, unos) → Controller (logika) → Model (baza) → Controller → View (ažuriranje)
-```
-
-- **Model** — nema GUI zavisnosti
-- **View** — ne zavisi od Controller-a (koristi `set_controller()` injekciju)
-- **Controller** — zavisi od Model i View (prima kao argumente)
-
-### Pokretanje testova
-
-Integracioni testovi (`tests/test_integration.py`) su **lokalni** — ne nalaze se u
-repozitorijumu. Pokreću se iz korena projekta:
+### Testovi
 
 ```bash
-xvfb-run -a python tests/test_integration.py
+python -m unittest discover -s tests -v
 ```
 
-Rezultat: 114 prolazi (0 padova). Sva četiri nasleđena buga iz v15.9 su popravljena;
-telefon prima samo cifre (GUI forme, DB sloj, CSV uvoz, CLI), PDF izveštaj
-prikazuje i ćirilicu, a CLI radi nad istom bazom koju koristi GUI, briše ekran
-pri svakom izboru, čeka povratak sa ekrana sa rezultatom i jasno ispisuje šta je
-koji broj.
+Testovi rade u privremenom folderu (promenljiva `OPPS_PODACI`), pa prave
+podatke ne diraju. Pokrivaju sledeće:
+- XML generisan za razne unose prolazi zvaničnu `opps.xsd`
+- greške navode unos i polje
+- podnosioci i godine su odvojeni
+- undo/redo
+- uvoz CSV/XML (sve ili ništa, bez duplikata)
+- prenos starih baza
+- backup
+- unos kroz pravi prozor
 
----
+### Nova verzija šeme
 
-## Generisani fajlovi
+Ako Poreska uprava objavi novu `opps.xsd`, stavi je pored programa (ima prednost
+nad spakovanom) i pokreni testove. Ako se promene nazivi ili redosled polja,
+menja se lista `POLJA_PROMETA` u `model/xml_generator.py`.
 
-| Fajl | Opis |
-|------|------|
-| `baza_2026.db` | SQLite baza podataka |
-| `OPPS_prijava_2026.xml` | Generisani XML fajl (za upload na ePorezi) |
-| `OPPS_2026.csv` | CSV izveštaj (za Excel) |
-| `OPPS_izvestaj_2026.html` | HTML izveštaj (za štampu) |
-| `OPPS_izvestaj_2026.pdf` | PDF izveštaj |
-| `baza_2026_backup_YYYYMMDD_HHMMSS.db` | Backup baze |
+### CLI verzija
 
----
-
-## Kreiranje .exe fajla (portable)
-
-Portable verzija znači da je **sve ugrađeno u jedan fajl** — nije potrebna instalacija, .NET Framework, Visual C++ Redistributable, lxml paketi ni poseban .xsd fajl.
-
-```bash
-pyinstaller --onefile --windowed --name "OPPSS_Generator_v16" opps_generator_gui_v16.py
-```
-
-Detaljnije uputstvo: `kreiranje_exe_uputstvo.txt`.
-
----
-
-## Starije verzije
-
-Starije verzije su sačuvane kao git tagovi:
-
-```bash
-git tag                 # lista svih verzija (v13.5 ... v15.9)
-git checkout v15.9      # preuzimanje stare verzije
-git checkout main       # povratak na trenutnu verziju
-```
+CLI (`opps_generator_cli.py` iz v16) nije prebačen u v17. Imao je svoju zastarelu
+kopiju cele logike. Ako bude potreban, treba ga napisati nad istim `model/`
+paketom.
 
 ---
 
 ## Rešavanje problema
 
-### "externally-managed-environment"
-```bash
-sudo apt install -y python3-lxml
-```
-
-### "ModuleNotFoundError: No module named 'lxml'"
-```bash
-pip install lxml
-```
-
-### "ModuleNotFoundError: No module named 'pip'"
-```bash
-sudo apt install -y python3-pip
-```
-
-### "Permission denied"
-```bash
-python opps_generator_gui_v16.py  # bez sudo
-```
+| Problem | Rešenje |
+|---|---|
+| „Nije pronađena zvanična šema opps.xsd“ | stavi `opps.xsd` pored programa |
+| „ModuleNotFoundError: No module named 'lxml'“ | `pip install -r requirements.txt` |
+| Ne vidim stare podatke | **Alat → Prenesi staru bazu** i izaberi `baza_GGGG.db` |
+| Ne vidim unose | proveri izabranog podnosioca i godinu; proveri da li je uključen filter (narandžasta poruka gore desno) |
+| XML nije napravljen | pročitaj spisak grešaka, ispravi unose (dvoklik) i probaj ponovo |
+| Neočekivana greška | detalji su u `podaci/opps_generator.log` |
 
 ---
 
-## Licenca
-
-MIT License - slobodno korišćenje i modifikacija.
-
----
-
-## Kontakt
-
-- **GitHub:** https://github.com/cuparac/OPPSS-test
-- **Autor:** cuparac
-- **Verzija:** 16.0
-
----
-
-## Napomena
-
-Ova aplikacija nije zvanični alat Poreske uprave Republike Srbije. Korisnik je odgovoran za ispravnost unetih podataka.
+**Licenca:** MIT · **Autor:** cuparac · **Verzija:** 17.0

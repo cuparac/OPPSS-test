@@ -1,105 +1,164 @@
-================================================================================
-KREIRANJE .exe FAJLA ZA WINDOWS (32/64 bit) — v16.0
-================================================================================
-
-================================================================================
-1. PREUZIMANJE FAJLOVA NA WINDOWS
+﻿================================================================================
+KREIRANJE .exe FAJLA ZA WINDOWS — OPPS Generator v17
 ================================================================================
 
-# Klonirajte repozitorijum:
-https://github.com/cuparac/OPPSS-test
+Rezultat je jedan fajl, npr. OPPS_Generator_v17_64bit.exe, koji radi na
+Windows računaru BEZ instaliranog Pythona. Zvanična šema opps.xsd je u njemu.
 
-# Potrebni su svi fajlovi iz repozitorijuma (MVC struktura):
-opps_generator_gui_v16.py, controller.py, model/, view/
+.exe se pravi NA Windows računaru (na Mac-u ili Linux-u ne može). Python je
+potreban samo na računaru na kome se .exe pravi, ne i tamo gde se koristi.
 
 
 ================================================================================
-2. INSTALACIJA PYTHON-A NA WINDOWS
+1. 32-BITNI ILI 64-BITNI?
 ================================================================================
 
-# Preuzmite Python 3.8+ (32-bit ili 64-bit):
-https://www.python.org/downloads/
+.exe ima istu "bitnost" kao Python kojim je napravljen.
 
-# PRILIKOM INSTALACIJE OBAVEZNO OZNACITE:
-# [x] Add Python to PATH
+  64-bitni .exe   radi na 64-bitnom Windows-u 10/11. Preporučeno.
+                  Sve radi, uključujući tab "Grafikoni".
 
+  32-bitni .exe   radi i na 32-bitnom i na 64-bitnom Windows-u.
+                  Sve radi OSIM taba "Grafikoni" (biblioteka matplotlib
+                  ne postoji za 32-bitni Windows). Unos, XML prijava,
+                  CSV, HTML i PDF izveštaj rade normalno.
 
-================================================================================
-3. INSTALACIJA POTREBNIH PAKETA
-================================================================================
+Kako proveriti Windows: Start → Settings → System → About →
+"System type" (64-bit ili 32-bit operating system).
+Windows 11 je uvek 64-bitni.
 
-# Otvorite Command Prompt (cmd) ili PowerShell i ukucajte:
-
-pip install -r requirements.txt
-pip install pyinstaller
-
-
-================================================================================
-4. KREIRANJE .exe FAJLA
-================================================================================
-
-# Otvorite Command Prompt (cmd) i ukucajte:
-
-cd C:\Users\VašeKorisničkoIme\Downloads\OPPSS-test
-
-# GUI verzija (bez konzole):
-pyinstaller --onefile --windowed --name "OPPSS_Generator_v16" opps_generator_gui_v16.py
-
-# CLI verzija (sa konzolom):
-pyinstaller --onefile --console --name "OPPSS_Generator_CLI_v16" opps_generator_cli.py
+Windows 7 i 8 NISU podržani (novi Python na njima ne radi).
 
 
 ================================================================================
-5. PRONALAŽENJE .exe FAJLA
+2. JEDNOM: INSTALACIJA PYTHON-A (samo na računaru gde se pravi .exe)
 ================================================================================
 
-# Kreirani .exe fajl nalazi se u:
-C:\Users\VašeKorisničkoIme\Downloads\OPPSS-test\dist\OPPSS_Generator_v16.exe
+Preuzmite Python 3.13 sa:  https://www.python.org/downloads/windows/
+
+  - za 64-bitni .exe:  "Windows installer (64-bit)"
+  - za 32-bitni .exe:  "Windows installer (32-bit)"
+
+PRILIKOM INSTALACIJE OBAVEZNO OZNAČITE:
+    [x] Add python.exe to PATH
+U "Customize installation" mora biti označeno:
+    [x] tcl/tk and IDLE      (bez toga program nema prozor)
+(Podrazumevano je označeno.)
 
 
 ================================================================================
-6. UPOTREBA
+3. PRAVLJENJE .exe — DVOKLIK
 ================================================================================
 
-# Pokrenite .exe fajl dvoklikom
-# GUI verzija otvara prozor aplikacije
-# CLI verzija otvara command prompt sa menijem
+1. Prekopirajte ceo folder v17 na Windows računar (npr. raspakujte ZIP na
+   radnu površinu).
+2. Dvoklik na  NAPRAVI_EXE.bat
+3. Sačekajte (prvi put 3-10 minuta, skida pakete sa interneta).
 
-# Generisani fajlovi (XML, CSV, HTML, PDF, baza) nalaze se u istom
-# direktorijumu gde je .exe
+Skripta sama:
+  - pronađe Python i prijavi da li je 32- ili 64-bitni
+  - napravi izolovano okruženje (folder .venv_exe) i instalira pakete
+  - pokrene testove — ako neki test ne prođe, .exe se NE pravi
+  - napravi .exe i otvori folder "gotovo" u kome je
+
+Ako Windows prikaže "Windows protected your PC": More info → Run anyway
+(skripta je vaša, iz foldera v17).
+
+Ako nešto ne uspe, prozor ostaje otvoren — napravite snimak ekrana poruke.
+
+
+================================================================================
+4. RUČNO PRAVLJENJE (ako ne želite .bat)
+================================================================================
+
+U Command Prompt-u (cmd), u folderu v17:
+
+    py -3 -m venv .venv_exe
+    .venv_exe\Scripts\python -m pip install lxml reportlab pyinstaller
+    .venv_exe\Scripts\python -m pip install matplotlib          (samo 64-bit)
+    .venv_exe\Scripts\python -m unittest discover -s tests
+    .venv_exe\Scripts\python -m PyInstaller --onefile --windowed --name "OPPS_Generator_v17" --add-data "opps.xsd;." opps_generator_gui.py
+
+Gotov fajl je u folderu dist\.
+
+NAPOMENA: --add-data "opps.xsd;." je obavezan. Bez njega .exe ne može da
+napravi XML i javlja „Nije pronađena zvanična šema opps.xsd“.
+
+
+================================================================================
+5. GDE DRŽATI .exe
+================================================================================
+
+Program pravi folder "podaci" PORED .exe fajla (baza, backup, log) i predlaže
+folder "prijave" za XML. Zato .exe treba da bude u folderu u koji korisnik
+sme da piše, na primer:
+
+    C:\Users\<korisnik>\Documents\OPPS\OPPS_Generator_v17_64bit.exe
+
+NE stavljajte ga u C:\Program Files (tamo Windows ne dozvoljava upis).
+Na radnu površinu stavite PREČICU do .exe (desni klik → Send to → Desktop),
+ne sam .exe.
+
+Ako ste ranije koristili v16: kopirajte stare fajlove baza_2025.db,
+baza_2026.db... u isti folder sa novim .exe. Program će ponuditi da ih
+prenese. Stari fajlovi se ne menjaju.
+
+Nova verzija šeme: ako Poreska uprava objavi novi opps.xsd, dovoljno je
+staviti ga pored .exe. Fajl pored .exe ima prednost nad spakovanim.
+
+
+================================================================================
+6. PRELAZAK NA NOVIJU VERZIJU PROGRAMA
+================================================================================
+
+Zamenite samo .exe fajl. Folder "podaci" NE dirajte, u njemu je baza.
+Pre zamene napravite backup (Datoteka → Backup baze) ili kopirajte ceo
+folder "podaci" na USB.
 
 
 ================================================================================
 7. REŠAVANJE PROBLEMA
 ================================================================================
 
-Problem: "pip nije prepoznat"
-Resenje:  Ponovo instalirajte Python sa "Add to PATH"
+Problem: "Python nije pronađen" (u NAPRAVI_EXE.bat)
+Rešenje:  Instalirajte Python (korak 2) sa "Add python.exe to PATH",
+          zatvorite i ponovo pokrenite NAPRAVI_EXE.bat
 
-Problem: "lxml se ne instalira"
-Resenje:  pip install lxml --only-binary :all:
+Problem: "Python nema tkinter"
+Rešenje:  Pokrenite instalaciju Pythona ponovo → Modify →
+          označite "tcl/tk and IDLE"
 
-Problem: "pyinstaller nije pronađen"
-Resenje:  python -m pyinstaller --onefile --windowed opps_generator_gui_v16.py
+Problem: "testovi nisu prošli"
+Rešenje:  Snimak ekrana poruke pošaljite na proveru. .exe se namerno ne pravi.
 
-Problem: "Antivirus blokira .exe"
-Resenje:  Dodajte .exe u izuzetke antivirusa
+Problem: Instalacija paketa ne uspeva
+Rešenje:  Proverite internet; ako ste na mreži firme, možda proxy blokira
+          pypi.org. Probajte sa druge mreže.
+
+Problem: ".exe javlja da nema opps.xsd"
+Rešenje:  Stavite opps.xsd pored .exe, ili ponovo napravite .exe
+
+Problem: "Antivirus blokira ili briše .exe"
+Rešenje:  Česti lažni alarm za programe napravljene PyInstaller-om.
+          Dodajte .exe (ili ceo folder OPPS) u izuzetke antivirusa.
+
+Problem: "Windows protected your PC" pri pokretanju .exe
+Rešenje:  More info → Run anyway (.exe nije digitalno potpisan)
+
+Problem: Program se ne pokreće, nema poruke
+Rešenje:  Pogledajte podaci\opps_generator.log pored .exe
+
+Problem: Tab "Grafikoni" piše da matplotlib nije instaliran
+Rešenje:  Normalno za 32-bitni .exe. Sve ostalo radi.
 
 
 ================================================================================
-8. INFORMACIJE O IZVRŠNOM FAJLU
+8. INFORMACIJE
 ================================================================================
 
-# Veličina: ~25-40 MB (zavisi od Python verzije; uključuje lxml, matplotlib, reportlab)
-# Platforma: Windows 7/8/10/11 (32/64 bit)
-# Zavisnosti: Nisu potrebne (sve je ugrađeno u .exe)
-
-
-================================================================================
-KONTAKT
-================================================================================
-
-GitHub: https://github.com/cuparac/OPPSS-test
-Verzija: 16.0 STANDALONE
+Veličina:    ~40-60 MB za 64-bit (sa grafikonima), ~20-30 MB za 32-bit
+Platforma:   Windows 10/11, 32 ili 64 bit (isto kao Python kojim je napravljen)
+Zavisnosti:  na računaru korisnika nisu potrebne, sve je u .exe
+Prvo pokretanje traje nekoliko sekundi duže (.exe se raspakuje).
 
 ================================================================================

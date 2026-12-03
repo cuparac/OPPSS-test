@@ -1,9 +1,7 @@
-"""Controller za OPPSS Generator (MVC).
+"""Controller za OPPSS Generator v17 (MVC).
 
-Sadrži ``UndoStack`` (logika undo/redo) i ``Controller`` klasu koja povezuje
-Model (baza, validacije, XML generator) i View (glavni prozor).
-
-Controller prima događaje iz View-a, poziva Model i ažurira View rezultatima.
+Povezuje Model (baza, validacije, XML) i View (glavni prozor). Sve radi u
+kontekstu izabranog podnosioca i godine.
 """
 
 from __future__ import annotations
@@ -11,20 +9,19 @@ from __future__ import annotations
 import datetime
 import logging
 import os
-import shutil
-import sqlite3
+import re
 import webbrowser
 from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 
-import tkinter as tk
-from tkinter import messagebox, filedialog
+from tkinter import filedialog, messagebox, simpledialog
 
-from model import Database, migriraj_json_u_sqlite
-from model import validan_jmbg, validan_ebs, konvertuj_datum
-from model import telefon_cifre, telefon_greska
-from model import generisi_xml, generisi_html_izvestaj, generisi_pdf_izvestaj
-from view.dialogs import (ProzorFiltera, ProzorPodnosioca, ProzorPretrage,
-                          ProzorStatistike, ProzorDuplikata)
+from model import (Database, GreskaPrijave, GreskaUvoza, VRSTE_IDENTIFIKATORA,
+                   VRSTE_PROMETA, datum_u_iso, generisi_html_izvestaj, generisi_pdf_izvestaj,
+                   generisi_xml, procitaj_xml_prijavu, pronadji_stare_baze, proveri_unos,
+                   telefon_cifre, uvezi_staru_bazu)
+from model.putanje import folder_podataka, folder_programa
+from view.dialogs import (ProzorFiltera, ProzorGresaka, ProzorPodnosioca,
+                          ProzorPretrage, ProzorStatistike)
 
 if TYPE_CHECKING:
     from view.main_window import MainWindow
@@ -33,728 +30,579 @@ logger = logging.getLogger(__name__)
 
 
 class UndoStack:
-    """Stack za undo/redo operacije.
+    """Undo/redo nad unosima.
 
-    Attributes:
-        undo_stack: Lista operacija za poništavanje.
-        redo_stack: Lista operacija za ponavljanje.
+    Svaka operacija čuva PUNE redove iz baze (sa id-jem, podnosiocem i
+    godinom), pa se unos vraća baš tamo gde je bio i sa istim id-jem. Stek se
+    prazni pri promeni podnosioca ili godine.
     """
 
     def __init__(self) -> None:
-        """Inicijalizuje UndoStack."""
         self.undo_stack: List[Tuple[str, Any]] = []
         self.redo_stack: List[Tuple[str, Any]] = []
 
     def push(self, operacija: str, podaci: Any) -> None:
-        """Dodaje operaciju na undo stack.
-
-        Args:
-            operacija: Tip operacije ("dodaj", "izmeni", "obrisi").
-            podaci: Podaci potrebni za poništavanje.
-        """
         self.undo_stack.append((operacija, podaci))
         self.redo_stack.clear()
 
+    def ocisti(self) -> None:
+        self.undo_stack.clear()
+        self.redo_stack.clear()
+
+    @staticmethod
+    def _primeni(db: Database, operacija: str, p: Any, unazad: bool) -> None:
+        if operacija == "dodaj":
+            db.obrisi_osobu(p["id"]) if unazad else db.vrati_unos(p)
+        elif operacija == "obrisi":
+            db.vrati_unos(p) if unazad else db.obrisi_osobu(p["id"])
+        elif operacija == "izmeni":
+            db.izmeni_osobu(p["stari"]["id"], p["stari"] if unazad else p["novi"])
+        elif operacija == "zameni":
+            if unazad:
+                db.obrisi_osobu(p["novi"]["id"])
+                db.vrati_unos(p["stari"])
+            else:
+                db.obrisi_osobu(p["stari"]["id"])
+                db.vrati_unos(p["novi"])
+
     def undo(self, db: Database) -> Optional[str]:
-        """Poništava poslednju operaciju.
-
-        Args:
-            db: Database objekat.
-
-        Returns:
-            Poruka o operaciji ili None ako nema operacija.
-        """
         if not self.undo_stack:
             return None
-        operacija, podaci = self.undo_stack.pop()
-        if operacija == "dodaj":
-            db.obrisi_osobu(podaci['id'])
-            self.redo_stack.append(("dodaj", podaci))
-        elif operacija == "obrisi":
-            db.dodaj_osobu(podaci)
-            self.redo_stack.append(("obrisi", podaci))
-        elif operacija == "izmeni":
-            db.izmeni_osobu(podaci['id'], podaci['stari'])
-            self.redo_stack.append(("izmeni", podaci))
-        return f"Undo: {operacija}"
+        operacija, p = self.undo_stack.pop()
+        self._primeni(db, operacija, p, unazad=True)
+        self.redo_stack.append((operacija, p))
+        return "Poništeno: " + operacija
 
     def redo(self, db: Database) -> Optional[str]:
-        """Ponavlja poslednju poništenu operaciju.
-
-        Args:
-            db: Database objekat.
-
-        Returns:
-            Poruka o operaciji ili None ako nema operacija.
-        """
         if not self.redo_stack:
             return None
-        operacija, podaci = self.redo_stack.pop()
-        if operacija == "dodaj":
-            db.dodaj_osobu(podaci)
-            self.undo_stack.append(("dodaj", podaci))
-        elif operacija == "obrisi":
-            db.obrisi_osobu(podaci['id'])
-            self.undo_stack.append(("obrisi", podaci))
-        elif operacija == "izmeni":
-            db.izmeni_osobu(podaci['id'], podaci['novi'])
-            self.undo_stack.append(("izmeni", podaci))
-        return f"Redo: {operacija}"
+        operacija, p = self.redo_stack.pop()
+        self._primeni(db, operacija, p, unazad=False)
+        self.undo_stack.append((operacija, p))
+        return "Ponovljeno: " + operacija
+
+
+def _bezbedno_ime(tekst: str) -> str:
+    return re.sub(r"[^\w\-]+", "_", tekst or "", flags=re.UNICODE).strip("_")[:40] or "podnosilac"
 
 
 class Controller:
-    """Poslovna logika OPPSS Generator-a.
-
-    Povezuje Model (``Database``, validacije, XML generator) i View
-    (``MainWindow``). View prosleđuje korisničke akcije Controller-u, a
-    Controller poziva Model i osvežava View.
-
-    Attributes:
-        db: Database objekat (Model).
-        view: Glavni prozor (View).
-        undo_stack: UndoStack za undo/redo operacije.
-    """
+    """Poslovna logika OPPSS Generator-a."""
 
     def __init__(self, db: Database, view: "MainWindow") -> None:
-        """Inicijalizuje Controller.
-
-        Args:
-            db: Database objekat.
-            view: Glavni prozor (View).
-        """
         self.db = db
         self.view = view
         self.undo_stack = UndoStack()
+        self._podaci_za_snimanje: Optional[Dict[str, Any]] = None
+        self._duplikat: Optional[Dict[str, Any]] = None
 
     # ------------------------------------------------------------------
-    # Godina / migracija
+    # Pokretanje, prenos starih baza, izbor podnosioca i godine
     # ------------------------------------------------------------------
-    def proveri_migraciju(self) -> None:
-        """Proverava da li postoji stari JSON fajl za migraciju."""
-        json_file = f"baza_{self.view.godina}.json"
-        if os.path.exists(json_file):
-            odgovor = messagebox.askyesno("Migracija",
-                "Pronađen je stari JSON fajl. Želite li da ga migrirate u SQLite bazu?")
-            if odgovor:
-                self.migracija()
+    def pokreni(self) -> None:
+        """Poziva se jednom posle prikaza prozora."""
+        self.prenesi_stare_baze_automatski()
+        pid, god = self.db.poslednji_izbor()
+        podnosioci = self.db.ucitaj_sve_podnosioce()
+        if not any(p["id"] == pid for p in podnosioci):
+            pid, god = (podnosioci[0]["id"], None) if podnosioci else (None, None)
+        if pid is not None:
+            godine = self.db.godine_podnosioca(pid)
+            if god not in godine:
+                god = godine[0] if godine else None
+        self._postavi_kontekst(pid, god)
+        if not podnosioci:
+            messagebox.showinfo(
+                "Dobro došli",
+                "U bazi još nema nijednog podnosioca.\n\n"
+                "Unesite podatke o podnosiocu — posle toga možete da dodajete unose.",
+                parent=self.view)
+            self.otvori_podnosioca()
 
-    def migracija(self) -> None:
-        """Vrši migraciju podataka iz JSON fajla u SQLite bazu."""
-        json_file = f"baza_{self.view.godina}.json"
-        if not os.path.exists(json_file):
-            messagebox.showinfo("Migracija", "Nema JSON fajla za migraciju.")
+    def prenesi_stare_baze_automatski(self) -> None:
+        """Pronalazi stare ``baza_YYYY.db`` fajlove pored programa i nudi prenos."""
+        folderi = {folder_programa(), os.getcwd(), os.path.dirname(folder_programa())}
+        stari = [f for f in pronadji_stare_baze(*folderi)
+                 if not self.db.meta("uvezen:" + os.path.basename(f))]
+        if not stari:
             return
+        spisak = "\n".join("• " + os.path.basename(f) for f in stari)
+        if not messagebox.askyesno(
+                "Prenos podataka iz stare verzije",
+                "Pronađene su baze iz prethodne verzije programa:\n\n%s\n\n"
+                "Da li da ih prenesem u novu bazu?\n"
+                "(Stari fajlovi ostaju netaknuti.)" % spisak, parent=self.view):
+            return
+        self._prenesi(stari)
 
-        uspeh, poruka = migriraj_json_u_sqlite(self.view.godina)
-        if uspeh:
-            messagebox.showinfo("Migracija", poruka)
-            self.view.osvezi_sve()
+    def prenesi_staru_bazu(self) -> None:
+        """Meni: ručni izbor stare baze za prenos."""
+        fajlovi = filedialog.askopenfilenames(
+            parent=self.view, title="Izaberite stare baze (baza_YYYY.db)",
+            filetypes=[("Stare baze", "baza_*.db"), ("SQLite baze", "*.db")])
+        if fajlovi:
+            self._prenesi(list(fajlovi))
+
+    def _prenesi(self, fajlovi: List[str]) -> None:
+        self.db.backup("pre_prenosa")
+        izvestaj, greske = [], []
+        for f in fajlovi:
+            try:
+                r = uvezi_staru_bazu(self.db, f)
+                if r.get("vec_uvezen"):
+                    izvestaj.append("• %s — već je prenet ranije, preskočeno." % r["fajl"])
+                else:
+                    izvestaj.append("• %s → podnosilac „%s“, %s. godina: %d unosa"
+                                    % (r["fajl"], r["podnosilac"], r["godina"], r["unosa"]))
+            except Exception as e:
+                logger.exception("Prenos %s nije uspeo", f)
+                greske.append("• %s: %s" % (os.path.basename(f), e))
+        self.osvezi_izbor()
+        tekst = "\n".join(izvestaj)
+        if greske:
+            ProzorGresaka(self.view, "Prenos starih baza",
+                          "Neke baze nisu prenete:", greske + ["", "Preneto:"] + izvestaj)
         else:
-            messagebox.showerror("Migracija", poruka)
+            messagebox.showinfo("Prenos završen", tekst +
+                                "\n\nProverite da li su unosi dodeljeni pravom podnosiocu.",
+                                parent=self.view)
 
-    def promeni_godinu(self) -> None:
-        """Menja godinu i osvežava prikaz."""
-        self.db.zatvori()
-        self.view._godina = self.view.godina_var.get()
-        self.db = Database(self.view._godina)
-        self.view.db = self.db
+    def _postavi_kontekst(self, pid: Optional[int], godina: Optional[str]) -> None:
+        if (pid, godina) != (self.db.podnosilac_id, self.db.godina):
+            self.undo_stack.ocisti()
+        self.db.postavi_kontekst(pid, godina)
         self.view.sort_column = None
         self.view.sort_reverse = False
+        self.view.filter = None
         self.view.current_page = 0
+        self.view.osvezi_naslove_kolona()
+        self.view.osvezi_izbor()
         self.view.osvezi_sve()
 
+    def osvezi_izbor(self) -> None:
+        """Ponovo učitava podnosioce/godine (posle izmena) zadržavajući izbor."""
+        pid, god = self.db.podnosilac_id, self.db.godina
+        podnosioci = self.db.ucitaj_sve_podnosioce()
+        if not any(p["id"] == pid for p in podnosioci):
+            pid = podnosioci[0]["id"] if podnosioci else None
+        godine = self.db.godine_podnosioca(pid) if pid is not None else []
+        if god not in godine:
+            god = godine[0] if godine else None
+        self._postavi_kontekst(pid, god)
+
+    def izaberi_podnosioca(self, pid: int) -> None:
+        godine = self.db.godine_podnosioca(pid)
+        tekuca = str(datetime.date.today().year)
+        self._postavi_kontekst(pid, tekuca if tekuca in godine else (godine[0] if godine else None))
+
+    def izaberi_godinu(self, godina: str) -> None:
+        self._postavi_kontekst(self.db.podnosilac_id, godina)
+
+    def nova_godina(self) -> None:
+        if self.db.podnosilac_id is None:
+            messagebox.showwarning("Nova godina", "Prvo izaberite ili unesite podnosioca.", parent=self.view)
+            return
+        godine = self.db.godine_podnosioca(self.db.podnosilac_id)
+        predlog = str(datetime.date.today().year)
+        if predlog in godine:
+            predlog = str(int(max(godine)) + 1)
+        unos = simpledialog.askstring("Nova godina", "Unesite godinu (npr. %s):" % predlog,
+                                      initialvalue=predlog, parent=self.view)
+        if unos is None:
+            return
+        unos = unos.strip()
+        if not (unos.isdigit() and 2000 <= int(unos) <= 2100):
+            messagebox.showerror("Nova godina", "Godina mora biti broj između 2000 i 2100.", parent=self.view)
+            return
+        self.db.dodaj_godinu(self.db.podnosilac_id, unos)
+        self._postavi_kontekst(self.db.podnosilac_id, unos)
+
+    def ukloni_godinu(self) -> None:
+        if not self._ima_kontekst():
+            return
+        pid, god = self.db.podnosilac_id, self.db.godina
+        if self.db.broj_unosa_u_godini(pid, god):
+            messagebox.showwarning("Ukloni godinu",
+                                   "Godina %s ima unose i ne može se ukloniti.\n"
+                                   "Prvo obrišite unose ako zaista želite da je uklonite." % god,
+                                   parent=self.view)
+            return
+        if messagebox.askyesno("Ukloni godinu", "Ukloniti praznu godinu %s?" % god, parent=self.view):
+            self.db.ukloni_godinu(pid, god)
+            self.osvezi_izbor()
+
+    def _ima_kontekst(self) -> bool:
+        if self.db.ima_kontekst():
+            return True
+        messagebox.showwarning("Nije izabrano",
+                               "Prvo izaberite podnosioca i godinu (gore levo).\n"
+                               "Ako podnosilac nema godinu, kliknite „+ Nova godina“.",
+                               parent=self.view)
+        return False
+
     # ------------------------------------------------------------------
-    # CRUD osoba
+    # CRUD unosa
     # ------------------------------------------------------------------
     def dodaj_osobu(self) -> None:
-        """Otvara formu za dodavanje novog unosa."""
-        self.view.forma_osobe()
+        if self._ima_kontekst():
+            self.view.forma_osobe()
 
-    def izmeni_osobu(self) -> None:
-        """Otvara formu za izmenu postojećeg unosa."""
+    def _izabrani_id(self) -> Optional[int]:
         sel = self.view.tree.selection()
         if not sel:
-            messagebox.showwarning("Upozorenje", "Izaberite unos u tabeli!")
+            messagebox.showwarning("Upozorenje", "Izaberite unos u tabeli!", parent=self.view)
+            return None
+        return int(sel[0])
+
+    def izmeni_osobu(self) -> None:
+        id = self._izabrani_id()
+        if id is None:
             return
-        id = int(sel[0])
-        ljudi = self.db.ucitaj_ljude()
-        osoba = next((o for o in ljudi if o['id'] == id), None)
+        osoba = self.db.ucitaj_unos(id)
         if osoba:
             self.view.forma_osobe(osoba, id)
 
     def obrisi_osobu(self) -> None:
-        """Briše selektovani unos iz tabele."""
-        sel = self.view.tree.selection()
-        if not sel:
-            messagebox.showwarning("Upozorenje", "Izaberite unos u tabeli!")
+        id = self._izabrani_id()
+        if id is None:
             return
-        id = int(sel[0])
-        ime = self.view.tree.item(sel[0])['values'][3]
-        if messagebox.askyesno("Brisanje", "Obrisati unos: " + str(ime) + "?"):
-            ljudi = self.db.ucitaj_ljude()
-            osoba = next((o for o in ljudi if o['id'] == id), None)
-            if osoba:
-                self.undo_stack.push("obrisi", osoba)
+        osoba = self.db.ucitaj_unos(id)
+        if osoba and messagebox.askyesno("Brisanje", "Obrisati unos: %s?" % osoba.get("ime_naziv", ""),
+                                         parent=self.view):
             self.db.obrisi_osobu(id)
-            self.view.osvezi_tabelu()
+            self.undo_stack.push("obrisi", osoba)
+            self.view.osvezi_sve()
 
     def obrisi_sve(self) -> None:
-        """Briše sve unose za izabranu godinu."""
+        if not self._ima_kontekst():
+            return
         ljudi = self.db.ucitaj_ljude()
         if not ljudi:
-            messagebox.showinfo("Brisanje", "Nema unosa za brisanje.")
+            messagebox.showinfo("Brisanje", "Nema unosa za brisanje.", parent=self.view)
             return
+        p = self.db.ucitaj_podnosioca() or {}
+        if not messagebox.askyesno(
+                "BRISANJE SVIH UNOSA",
+                "Obrisati SVE unose podnosioca „%s“ za %s. godinu?\n\nBroj unosa: %d\n"
+                "Ukupan iznos: %s RSD\n\nPre brisanja se pravi backup baze."
+                % (p.get("naziv", ""), self.db.godina, len(ljudi),
+                   format(sum(o["iznos_prometa"] for o in ljudi), ",").replace(",", ".")),
+                parent=self.view):
+            return
+        if messagebox.askyesno("POTVRDA", "Jeste li zaista sigurni?", parent=self.view):
+            self.db.obrisi_sve()
+            self.undo_stack.ocisti()
+            self.view.osvezi_sve()
 
-        if messagebox.askyesno("⚠️ BRISANJE SVIH UNOSA",
-                               "Da li ste SIGURNI da želite da obrišete SVE unose za %s. godinu?\n\n"
-                               "Broj unosa: %d\n"
-                               "Ukupan iznos: %s RSD\n\n"
-                               "OVA AKCIJA SE NE MOŽE PONIŠTITI!" % (
-                                   self.view.godina,
-                                   len(ljudi),
-                                   format(sum(o['iznos_prometa'] for o in ljudi), ",").replace(",", "."))):
-            if messagebox.askyesno("POTVRDA", "Jeste li zaista sigurni? Ovo će obrisati SVE podatke o osobama!"):
-                self.db.obrisi_sve()
-                self.view.osvezi_sve()
-                messagebox.showinfo("Obrisano", "Svi unosi za %s. godinu su obrisani." % self.view.godina)
-
-    def sacuvaj_osobu(self, entries: Dict[str, Any], indeks_izmene: Optional[int] = None,
-                      parent: Any = None) -> str:
-        """Validira i čuva unos osobe (dodavanje ili izmena).
-
-        Args:
-            entries: Rečnik widget-a forme (ključ -> widget).
-            indeks_izmene: ID unosa koji se menja ili None za novi unos.
-            parent: Roditeljski prozor za dijaloge.
-
-        Returns:
-            Ishod snimanja:
-            - ``"snimljeno"`` — unos je sačuvan
-            - ``"duplikat"`` — postoji isti identifikator i datum; pozivalac treba
-              da pita korisnika i pozove :meth:`resi_duplikat`
-            - ``"greska"`` — validacija nije prošla ili je korisnik odustao
-        """
-        vrste_pr = {"Poljoprivredni proizvodi/usluge": "1", "Sekundarne sirovine": "2"}
-        vrste_id = {"JMBG": "1", "PIB": "0", "EBS": "5"}
-
-        datum_iso = None
-        try:
-            datum_iso = konvertuj_datum(entries["datum_unos"].get())
-        except ValueError:
-            datum_iso = None
-        if not datum_iso or not entries["datum_unos"].dobar_datum():
-            messagebox.showerror("Greska", "Neispravan datum OD!\nKucajte 8 cifara: DDMMYYYY\nPrimer: 01012026", parent=parent)
-            return "greska"
-        datum_do_iso = None
-        try:
-            datum_do_iso = konvertuj_datum(entries["datum_do"].get())
-        except ValueError:
-            datum_do_iso = None
-        if not datum_do_iso or not entries["datum_do"].dobar_datum():
-            messagebox.showerror("Greska", "Neispravan datum DO!\nKucajte 8 cifara: DDMMYYYY\nPrimer: 01012026", parent=parent)
-            return "greska"
-        if datum_do_iso < datum_iso:
-            messagebox.showerror("Greska", "Datum DO ne moze biti pre datuma OD!", parent=parent)
-            return "greska"
-        broj_id = entries["identifikator"].get().strip()
-        tip = entries["id_tip"].get()
-        ocekivano = 13 if tip == "JMBG" else 9
-        if not broj_id.isdigit() or len(broj_id) != ocekivano:
-            messagebox.showerror("Greska", "Identifikator mora imati TACNO %d cifara!\n(Uneseno: %d)" % (ocekivano, len(broj_id)), parent=parent)
-            return "greska"
-        if tip == "JMBG" and not validan_jmbg(broj_id):
-            if not messagebox.askyesno("Upozorenje",
-                                       "JMBG (%s) NE prolazi proveru kontrolne cifre!\n\nDa li IPAK zelite da sacuvate ovaj unos?" % broj_id,
-                                       parent=parent):
-                return "greska"
-        if tip == "EBS" and not validan_ebs(broj_id):
-            if not messagebox.askyesno("Upozorenje",
-                                       "EBS (%s) NIJE ispravan (mora imati 9 cifara)!\n\nDa li IPAK zelite da sacuvate ovaj unos?" % broj_id,
-                                       parent=parent):
-                return "greska"
-        try:
-            iznos = int(entries["iznos_prometa"].get().strip())
-            if iznos <= 0:
-                raise ValueError
-        except ValueError:
-            messagebox.showerror("Greska", "Iznos mora biti pozitivan ceo broj!", parent=parent)
-            return "greska"
-
-        # Broj telefona: u bazu se upisuju samo cifre (razmak, plus i kosa
-        # crta se uklanjaju); provera duzine je u modelu.
-        telefon = entries["telefon"].get()
-        greska_telefon = telefon_greska(telefon)
-        if greska_telefon:
-            messagebox.showerror("Greska", greska_telefon, parent=parent)
-            return "greska"
-        telefon_cifre_vrednost = telefon_cifre(telefon)
-
-        r = {
-            "vrsta_prometa": vrste_pr[entries["vrsta_tip"].get()],
-            "vrsta_identifikatora": vrste_id[tip],
-            "identifikator": broj_id,
+    def podaci_iz_forme(self, entries: Dict[str, Any]) -> Dict[str, Any]:
+        """Pretvara polja forme u rečnik unosa (datumi u ISO, ako su ispravni)."""
+        vrste_pr = {v: k for k, v in VRSTE_PROMETA.items()}
+        vrste_id = {v: k for k, v in VRSTE_IDENTIFIKATORA.items()}
+        datum_od = entries["datum_unos"].get()
+        datum_do = entries["datum_do"].get()
+        return {
+            "vrsta_prometa": vrste_pr.get(entries["vrsta_tip"].get(), ""),
+            "vrsta_identifikatora": vrste_id.get(entries["id_tip"].get(), ""),
+            "identifikator": entries["identifikator"].get().strip(),
             "ime_naziv": entries["ime_naziv"].get().strip(),
             "opstina": entries["opstina"].get().strip(),
             "adresa": entries["adresa"].get().strip(),
             "email_osobe": entries["email_osobe"].get().strip(),
-            "telefon": telefon_cifre_vrednost,
+            "telefon": telefon_cifre(entries["telefon"].get()),
             "broj_gazdinstva": entries["broj_gazdinstva"].get().strip(),
             "naziv_gazdinstva": entries["naziv_gazdinstva"].get().strip(),
-            "datum": datum_iso,
-            "datum_do": datum_do_iso,
-            "iznos_prometa": iznos,
+            "datum": datum_u_iso(datum_od) or datum_od.strip(),
+            "datum_do": datum_u_iso(datum_do) or datum_do.strip(),
+            "iznos_prometa": entries["iznos_prometa"].get().strip(),
         }
-        obavezna = ["vrsta_prometa", "vrsta_identifikatora", "identifikator",
-                    "ime_naziv", "opstina", "adresa", "telefon",
-                    "datum", "datum_do", "iznos_prometa"]
-        for k in obavezna:
-            if not r[k]:
-                messagebox.showwarning("Upozorenje", "Popunite sva obavezna polja!", parent=parent)
-                return "greska"
 
-        # Provera duplikata (identifikator + datum). Odluku o duplikatu donosi
-        # pozivalac (dijalog sa tri jasne opcije), pa se ovde samo prijavljuje.
+    def sacuvaj_osobu(self, entries: Dict[str, Any], indeks_izmene: Optional[int] = None,
+                      parent: Any = None) -> str:
+        """Validira i čuva unos. Vraća "snimljeno", "duplikat" ili "greska"."""
+        r = self.podaci_iz_forme(entries)
+        greske, upozorenja = proveri_unos(r, self.db.godina)
+        if greske:
+            messagebox.showerror("Unos nije sačuvan",
+                                 "Ispravite sledeće:\n\n• " + "\n• ".join(greske), parent=parent)
+            return "greska"
+        if upozorenja and not messagebox.askyesno(
+                "Upozorenje", "\n".join(upozorenja) + "\n\nDa li ipak želite da sačuvate unos?",
+                parent=parent):
+            return "greska"
+        r["iznos_prometa"] = int(r["iznos_prometa"])
+
         if indeks_izmene is None:
-            duplikat = self.db.ima_duplikat(broj_id, datum_iso)
+            duplikat = self.db.ima_duplikat(r["identifikator"], r["datum"])
             if duplikat:
                 self._podaci_za_snimanje = r
                 self._duplikat = duplikat
                 return "duplikat"
+        self._upisi_osobu(r, indeks_izmene)
+        return "snimljeno"
 
-        return "snimljeno" if self._upisi_osobu(r, indeks_izmene) else "greska"
-
-    def _upisi_osobu(self, r: Dict[str, Any], indeks_izmene: Optional[int]) -> bool:
-        """Upisuje unos u bazu (novi ili izmena) i osvežava tabelu.
-
-        Args:
-            r: Pripremljeni podaci unosa.
-            indeks_izmene: ID unosa koji se menja ili None za novi unos.
-
-        Returns:
-            True ako je unos upisan, False ako ga je baza odbila.
-        """
+    def _upisi_osobu(self, r: Dict[str, Any], indeks_izmene: Optional[int]) -> None:
         if indeks_izmene is not None:
-            stari = next((o for o in self.db.ucitaj_ljude() if o['id'] == indeks_izmene), None)
-            if stari:
-                self.undo_stack.push("izmeni", {"id": indeks_izmene, "stari": stari, "novi": r})
+            stari = self.db.ucitaj_unos(indeks_izmene)
             self.db.izmeni_osobu(indeks_izmene, r)
+            novi = self.db.ucitaj_unos(indeks_izmene)
+            if stari and novi:
+                self.undo_stack.push("izmeni", {"stari": stari, "novi": novi})
         else:
-            try:
-                self.db.dodaj_osobu(r)
-            except sqlite3.IntegrityError:
-                messagebox.showerror(
-                    "Unos nije moguć",
-                    "Baza ne dozvoljava dva unosa sa istim identifikatorom (%s) i datumom (%s).\n\n"
-                    "Izaberite „Zameni\" da zamenite postojeći unos, ili izmenite datum."
-                    % (r.get("identifikator", ""), r.get("datum", "")))
-                return False
-            novi_id = self.db.conn.execute("SELECT last_insert_rowid()").fetchone()[0]
-            self.undo_stack.push("dodaj", {"id": novi_id, **r})
-        self.view.osvezi_tabelu()
-        return True
+            novi_id = self.db.dodaj_osobu(r)
+            self.undo_stack.push("dodaj", self.db.ucitaj_unos(novi_id))
+        self.view.osvezi_sve()
 
     def resi_duplikat(self, odluka: str) -> bool:
-        """Rešava prethodno prijavljen duplikat.
-
-        Args:
-            odluka: "zameni" (obriši staro i snimi novo), "dodaj" (snimi kao novi
-                bez brisanja) ili "preskoci" (ne snimaj ništa).
-
-        Returns:
-            True ako je unos sačuvan, inače False. Kod "dodaj" vraća False ako
-            baza odbije unos (npr. UNIQUE ograničenje na identifikator+datum).
-        """
-        r = getattr(self, "_podaci_za_snimanje", None)
-        duplikat = getattr(self, "_duplikat", None)
-        if r is None:
+        """"zameni" / "dodaj" / "preskoci" za prethodno prijavljen duplikat."""
+        r, duplikat = self._podaci_za_snimanje, self._duplikat
+        self._podaci_za_snimanje = self._duplikat = None
+        if r is None or odluka == "preskoci":
             return False
         if odluka == "zameni" and duplikat:
-            self.db.obrisi_osobu(duplikat['id'])
-        elif odluka == "preskoci":
-            self._podaci_za_snimanje = None
-            self._duplikat = None
-            return False
-        upisano = self._upisi_osobu(r, None)
-        self._podaci_za_snimanje = None
-        self._duplikat = None
-        return upisano
+            novi_id = self.db.zameni_osobu(duplikat["id"], r)
+            self.undo_stack.push("zameni", {"stari": duplikat, "novi": self.db.ucitaj_unos(novi_id)})
+            self.view.osvezi_sve()
+            return True
+        self._upisi_osobu(r, None)
+        return True
 
     # ------------------------------------------------------------------
     # Sortiranje / filtriranje
     # ------------------------------------------------------------------
     def sort_by(self, col: str) -> None:
-        """Sortira tabelu po odabranoj koloni.
-
-        Args:
-            col: Naziv kolone po kojoj se sortira.
-        """
         if self.view.sort_column == col:
             self.view.sort_reverse = not self.view.sort_reverse
         else:
             self.view.sort_column = col
             self.view.sort_reverse = False
-
-        # Ažuriraj indikatore sortiranja u zaglavljima
-        kolone = ("rb", "tip", "identifikator", "ime_naziv", "opstina", "adresa", "telefon", "datum", "iznos")
-        naslovi = {"rb": "R.br", "tip": "Vrsta prometa", "identifikator": "JMBG/PIB/EBS",
-                   "ime_naziv": "Ime / Naziv", "opstina": "Opština", "adresa": "Adresa",
-                   "telefon": "Telefon", "datum": "Datum (od/do)", "iznos": "Iznos (RSD)"}
-
-        for k in kolone:
-            text = naslovi[k]
-            if k == self.view.sort_column:
-                text += " ▼" if self.view.sort_reverse else " ▲"
-            self.view.tree.heading(k, text=text)
-
-        # Ažuriraj status label (tooltip)
-        if self.view.sort_column:
-            smer = "opadajuće" if self.view.sort_reverse else "rastuće"
-            self.view.sort_status.config(text=f"Sortirano po: {naslovi.get(self.view.sort_column, self.view.sort_column)} ({smer})")
-        else:
-            self.view.sort_status.config(text="")
-
+        self.view.osvezi_naslove_kolona()
         self.view.osvezi_tabelu()
 
     def filtriraj_tabelu(self, vrsta: Optional[str] = None, opstina: Optional[str] = None,
-                         min_iznos: str = "0", max_iznos: str = "999999999",
+                         min_iznos: str = "0", max_iznos: str = "",
                          datum_filter: Optional[str] = None) -> None:
-        """Filtrira tabelu po zadatim kriterijumima.
-
-        Args:
-            vrsta: Vrsta prometa (1, 2 ili None za sve).
-            opstina: Opština (string ili None za sve).
-            min_iznos: Minimalni iznos (string).
-            max_iznos: Maksimalni iznos (string).
-            datum_filter: Filter po datumu ("godina", "mesec" ili None za sve).
-        """
-        self.view.tree.delete(*self.view.tree.get_children())
-        ljudi = self.db.ucitaj_ljude()
-        tipovi = {"1": "Poljoprivredni proizvodi/usluge", "2": "Sekundarne sirovine"}
-
         try:
             min_val = int(min_iznos) if min_iznos else 0
-            max_val = int(max_iznos) if max_iznos else 999999999
+            max_val = int(max_iznos) if max_iznos else None
         except ValueError:
-            min_val = 0
-            max_val = 999999999
+            min_val, max_val = 0, None
+        datum_od = datum_do = None
+        if datum_filter == "mesec":
+            danas = datetime.date.today()
+            datum_od = danas.replace(day=1).isoformat()
+            sledeci = (danas.replace(day=28) + datetime.timedelta(days=4)).replace(day=1)
+            datum_do = (sledeci - datetime.timedelta(days=1)).isoformat()
 
-        # Izračunaj granice za datum filter
-        datum_od_limit = None
-        datum_do_limit = None
-        if datum_filter == "godina":
-            datum_od_limit = f"{self.view.godina}-01-01"
-            datum_do_limit = f"{self.view.godina}-12-31"
-        elif datum_filter == "mesec":
-            sada = datetime.datetime.now()
-            datum_od_limit = sada.replace(day=1).strftime("%Y-%m-%d")
-            # Poslednji dan meseca
-            if sada.month == 12:
-                sledeci = sada.replace(year=sada.year + 1, month=1, day=1)
-            else:
-                sledeci = sada.replace(month=sada.month + 1, day=1)
-            datum_do_limit = (sledeci - datetime.timedelta(days=1)).strftime("%Y-%m-%d")
-
-        # Kolone tabele: rb, tip, identifikator, ime_naziv, opstina, adresa,
-        # telefon, datum, iznos — mora svih 9, inače se kolone pomere.
-        for rb, o in enumerate(ljudi, start=1):
+        def prolazi(o: Dict[str, Any]) -> bool:
             if vrsta and o.get("vrsta_prometa") != vrsta:
-                continue
+                return False
             if opstina and o.get("opstina", "") != opstina:
-                continue
+                return False
             iznos = o.get("iznos_prometa", 0)
-            if iznos < min_val or iznos > max_val:
-                continue
-            if datum_filter and datum_od_limit and datum_do_limit:
-                datum = o.get("datum", "")
-                if not datum or datum < datum_od_limit or datum > datum_do_limit:
-                    continue
+            if iznos < min_val or (max_val is not None and iznos > max_val):
+                return False
+            if datum_od and not (datum_od <= o.get("datum", "") <= datum_do):
+                return False
+            return True
 
-            prikaz = ""
-            if o.get("datum"):
-                try:
-                    datum_od = datetime.datetime.strptime(o["datum"], "%Y-%m-%d").strftime("%d/%m/%Y")
-                    datum_do = datetime.datetime.strptime(o.get("datum_do", o["datum"]), "%Y-%m-%d").strftime("%d/%m/%Y")
-                    prikaz = datum_od + " - " + datum_do
-                except ValueError:
-                    prikaz = o["datum"]
-
-            self.view.tree.insert("", "end", iid=str(o['id']),
-                                  values=(rb, tipovi.get(o["vrsta_prometa"], "?"),
-                                          o["identifikator"], o.get("ime_naziv", ""),
-                                          o.get("opstina", ""), o.get("adresa", ""),
-                                          o.get("telefon", ""), prikaz,
-                                          format(o.get("iznos_prometa", 0), ",").replace(",", ".")))
+        aktivan = any([vrsta, opstina, min_val, max_val is not None, datum_filter])
+        self.view.filter = prolazi if aktivan else None
+        self.view.current_page = 0
+        self.view.osvezi_tabelu()
 
     # ------------------------------------------------------------------
     # Dijalozi
     # ------------------------------------------------------------------
     def pretraga(self) -> None:
-        """Otvara prozor za pretragu."""
-        ProzorPretrage(self.view, self.db)
+        if self._ima_kontekst():
+            ProzorPretrage(self.view, self.db)
 
     def statistika(self) -> None:
-        """Otvara prozor za statistiku."""
-        ProzorStatistike(self.view, self.db)
+        if self._ima_kontekst():
+            ProzorStatistike(self.view, self.db)
 
     def pretraga_po_id(self) -> None:
-        """Otvara pretragu sa identifikatorom iz selektovanog reda."""
         sel = self.view.tree.selection()
         if not sel:
             return
-        values = self.view.tree.item(sel[0])['values']
-        if len(values) > 2:
-            identifikator = str(values[2])
+        osoba = self.db.ucitaj_unos(int(sel[0]))
+        if osoba:
             win = ProzorPretrage(self.view, self.db)
             win.kriterijum.set("identifikator")
             win.vrednost.delete(0, "end")
-            win.vrednost.insert(0, identifikator)
+            win.vrednost.insert(0, osoba["identifikator"])
             win.pretrazi()
 
     def otvori_podnosioca(self) -> None:
-        """Otvara prozor za podatke o podnosiocu."""
-        ProzorPodnosioca(self.view, self.db, self.view.godina)
-        self.view.osvezi_info()
+        dlg = ProzorPodnosioca(self.view, self.db, self.db.podnosilac_id)
+        if dlg.izabran_id is not None and dlg.izabran_id != self.db.podnosilac_id:
+            self.izaberi_podnosioca(dlg.izabran_id)
+        else:
+            self.osvezi_izbor()
 
     def otvori_filtere(self) -> None:
-        """Otvara prozor za napredne filtere."""
-        ProzorFiltera(self.view, self.db, self.view.godina)
+        if self._ima_kontekst():
+            ProzorFiltera(self.view, self.db, self.db.godina)
 
     def prikazi_about(self) -> None:
-        """Prikazuje informacije o aplikaciji."""
-        import sys
         import platform
+        import sys
         messagebox.showinfo("O aplikaciji",
-                            "OPPSS Generator v16 GUI STANDALONE\n\n"
-                            "Aplikacija za generisanje OOPSS prijava\n"
-                            "za portal ePorezi (Poreska uprava RS)\n\n"
-                            "Verzija: 16\n"
-                            "Baza: SQLite\n"
-                            "XSD šema: ugrađena\n\n"
-                            "Python: " + sys.version.split()[0] + "\n"
-                            "Platforma: " + platform.system())
+                            "OPPS Generator v17\n\n"
+                            "Obaveštenje o prometu poljoprivrednih proizvoda\n"
+                            "i sekundarnih sirovina — XML za ePorezi\n\n"
+                            "Baza: %s\nŠema: opps.xsd (zvanična)\n\n"
+                            "Python: %s\nPlatforma: %s"
+                            % (self.db.db_file, sys.version.split()[0], platform.system()),
+                            parent=self.view)
 
     # ------------------------------------------------------------------
-    # Export / generisanje
+    # Izvoz / uvoz / izveštaji
     # ------------------------------------------------------------------
+    def _osnova_imena(self) -> str:
+        p = self.db.ucitaj_podnosioca() or {}
+        return "%s_%s" % (_bezbedno_ime(p.get("naziv", "")), self.db.godina)
+
     def export_csv(self) -> None:
-        """Export podataka u CSV fajl."""
+        if not self._ima_kontekst():
+            return
         fajl = filedialog.asksaveasfilename(
-            defaultextension=".csv",
-            filetypes=[("CSV fajlovi", "*.csv"), ("Svi fajlovi", "*.*")],
-            initialfile=f"OPPS_{self.view.godina}.csv"
-        )
+            parent=self.view, defaultextension=".csv", initialfile="OPPS_%s.csv" % self._osnova_imena(),
+            filetypes=[("CSV fajlovi", "*.csv"), ("Svi fajlovi", "*.*")])
         if fajl:
-            self.db.export_csv(fajl)
-            messagebox.showinfo("Export", f"CSV fajl sačuvan: {fajl}")
+            n = self.db.export_csv(fajl)
+            messagebox.showinfo("Izvoz", "Izvezeno %d unosa u:\n%s" % (n, fajl), parent=self.view)
+
+    def _posle_uvoza(self, rezultat: Dict[str, Any]) -> None:
+        self.undo_stack.ocisti()
+        self.view.osvezi_sve()
+        poruka = "Uvezeno: %d unosa\nPreskočeno (već postoje): %d" % (rezultat["uvezeno"], rezultat["preskoceno"])
+        if rezultat["upozorenja"]:
+            ProzorGresaka(self.view, "Uvoz završen", poruka + "\n\nUpozorenja (unosi su ipak uvezeni):",
+                          rezultat["upozorenja"])
+        else:
+            messagebox.showinfo("Uvoz završen", poruka, parent=self.view)
 
     def import_csv(self) -> None:
-        """Import podataka iz CSV fajla."""
-        fajl = filedialog.askopenfilename(
-            title="Odaberite CSV fajl za import",
-            filetypes=[("CSV fajlovi", "*.csv"), ("Svi fajlovi", "*.*")]
-        )
+        if not self._ima_kontekst():
+            return
+        fajl = filedialog.askopenfilename(parent=self.view, title="Izaberite CSV fajl",
+                                          filetypes=[("CSV fajlovi", "*.csv"), ("Svi fajlovi", "*.*")])
         if not fajl:
             return
+        try:
+            self._posle_uvoza(self.db.uvezi_unose(self.db.procitaj_csv(fajl)))
+        except GreskaUvoza as e:
+            ProzorGresaka(self.view, "Uvoz nije izvršen",
+                          "Ništa nije uvezeno. Ispravite greške u fajlu i pokušajte ponovo:", e.greske)
 
-        uspeh, poruka, uneto = self.db.import_csv(fajl)
-        if uspeh:
-            self.view.osvezi_sve()
-            messagebox.showinfo("Import", poruka)
-        else:
-            messagebox.showerror("Import", poruka)
+    def import_xml(self) -> None:
+        if not self._ima_kontekst():
+            return
+        fajl = filedialog.askopenfilename(parent=self.view, title="Izaberite XML prijavu",
+                                          filetypes=[("XML fajlovi", "*.xml"), ("Svi fajlovi", "*.*")])
+        if not fajl:
+            return
+        try:
+            prijava = procitaj_xml_prijavu(fajl)
+        except Exception as e:
+            messagebox.showerror("Uvoz XML-a", "Fajl nije moguće pročitati:\n%s" % e, parent=self.view)
+            return
+        p = self.db.ucitaj_podnosioca() or {}
+        napomene = []
+        if prijava["godina"] and prijava["godina"] != self.db.godina:
+            napomene.append("• Prijava je za %s. godinu, a izabrana je %s." % (prijava["godina"], self.db.godina))
+        xml_pib = prijava["podnosilac"].get("pib_jmbg")
+        if xml_pib and xml_pib != p.get("pib_jmbg"):
+            napomene.append("• PIB/JMBG podnosioca u fajlu (%s) nije isti kao kod izabranog (%s)."
+                            % (xml_pib, p.get("pib_jmbg", "")))
+        if not messagebox.askyesno(
+                "Uvoz XML-a",
+                "Uvesti %d unosa u podnosioca „%s“, %s. godina?\n\n%s"
+                % (len(prijava["unosi"]), p.get("naziv", ""), self.db.godina, "\n".join(napomene)),
+                parent=self.view):
+            return
+        try:
+            self._posle_uvoza(self.db.uvezi_unose(prijava["unosi"]))
+        except GreskaUvoza as e:
+            ProzorGresaka(self.view, "Uvoz nije izvršen", "Ništa nije uvezeno:", e.greske)
 
     def export_html(self) -> None:
-        """Generiše HTML izveštaj za štampu i otvara ga u pregledaču."""
-        html = generisi_html_izvestaj(self.view, self.db, self.view.godina)
-
+        if not self._ima_kontekst():
+            return
         fajl = filedialog.asksaveasfilename(
-            defaultextension=".html",
-            filetypes=[("HTML fajlovi", "*.html"), ("Svi fajlovi", "*.*")],
-            initialfile=f"OPPS_izvestaj_{self.view.godina}.html"
-        )
-
+            parent=self.view, defaultextension=".html", initialfile="OPPS_izvestaj_%s.html" % self._osnova_imena(),
+            filetypes=[("HTML fajlovi", "*.html"), ("Svi fajlovi", "*.*")])
         if fajl:
-            with open(fajl, 'w', encoding='utf-8') as f:
-                f.write(html)
-            messagebox.showinfo("Izveštaj", f"Izveštaj sačuvan: {fajl}\n\nMožete ga otvoriti u pregledaču i štampati (Ctrl+P).")
-            webbrowser.open(f"file://{os.path.abspath(fajl)}")
+            with open(fajl, "w", encoding="utf-8") as f:
+                f.write(generisi_html_izvestaj(self.view, self.db))
+            webbrowser.open("file://" + os.path.abspath(fajl))
 
     def export_pdf(self) -> None:
-        """Generiše pravi PDF izveštaj koristeći ReportLab."""
+        if not self._ima_kontekst():
+            return
         fajl = filedialog.asksaveasfilename(
-            defaultextension=".pdf",
-            filetypes=[("PDF fajlovi", "*.pdf"), ("Svi fajlovi", "*.*")],
-            initialfile=f"OPPS_izvestaj_{self.view.godina}.pdf"
-        )
-
-        if fajl:
-            try:
-                generisi_pdf_izvestaj(self.db, self.view.godina, fajl)
-                messagebox.showinfo("PDF izveštaj", f"PDF izveštaj sačuvan: {fajl}")
-            except ImportError:
-                messagebox.showerror("Greška", "ReportLab nije instaliran.\nInstalirajte: pip install reportlab")
-            except Exception as e:
-                messagebox.showerror("Greška", f"Greška pri generisanju PDF-a: {e}")
-
-    def export_xml(self) -> None:
-        """Generiše XML fajl za upload na ePorezi portal."""
-        xml = generisi_xml(self.db, self.view.godina)
-
-        fajl = filedialog.asksaveasfilename(
-            defaultextension=".xml",
-            filetypes=[("XML fajlovi", "*.xml"), ("Svi fajlovi", "*.*")],
-            initialfile=f"OPPS_prijava_{self.view.godina}.xml"
-        )
-
-        if fajl:
-            with open(fajl, 'w', encoding='utf-8') as f:
-                f.write(xml)
-            messagebox.showinfo("XML izveštaj", f"XML fajl sačuvan: {fajl}\n\nMožete ga upload-ovati na portal ePorezi.")
+            parent=self.view, defaultextension=".pdf", initialfile="OPPS_izvestaj_%s.pdf" % self._osnova_imena(),
+            filetypes=[("PDF fajlovi", "*.pdf"), ("Svi fajlovi", "*.*")])
+        if not fajl:
+            return
+        try:
+            generisi_pdf_izvestaj(self.db, self.db.godina, fajl)
+            messagebox.showinfo("PDF izveštaj", "PDF sačuvan:\n%s" % fajl, parent=self.view)
+        except ImportError:
+            messagebox.showerror("Greška", "ReportLab nije instaliran (pip install reportlab).", parent=self.view)
 
     def generisi(self) -> None:
-        """Generiše XML fajl iz baze podataka i čuva ga na disk."""
-        xml = generisi_xml(self.db, self.view.godina)
-        fajl = f"OPPS_prijava_{self.view.godina}.xml"
-        with open(fajl, 'w', encoding='utf-8') as f:
-            f.write(xml)
-        messagebox.showinfo("XML generisan", f"XML fajl sačuvan: {fajl}\n\nMožete ga upload-ovati na portal ePorezi.")
+        """Pravi XML prijavu, proverava je protiv opps.xsd i čuva je."""
+        if not self._ima_kontekst():
+            return
+        try:
+            xml = generisi_xml(self.db)
+        except GreskaPrijave as e:
+            ProzorGresaka(self.view, "XML nije napravljen",
+                          "Prijava ima %d grešaka. Ispravite ih (dvoklik na unos u tabeli) "
+                          "pa pokušajte ponovo:" % len(e.greske), e.greske)
+            return
+        except FileNotFoundError as e:
+            messagebox.showerror("Nedostaje šema", str(e), parent=self.view)
+            return
+        folder = os.path.join(os.path.dirname(folder_podataka()), "prijave")
+        os.makedirs(folder, exist_ok=True)
+        fajl = filedialog.asksaveasfilename(
+            parent=self.view, defaultextension=".xml", initialdir=folder,
+            initialfile="OPPS_prijava_%s.xml" % self._osnova_imena(),
+            filetypes=[("XML fajlovi", "*.xml"), ("Svi fajlovi", "*.*")])
+        if fajl:
+            with open(fajl, "wb") as f:
+                f.write(xml)
+            messagebox.showinfo("XML napravljen",
+                                "XML je proveren protiv zvanične šeme i sačuvan:\n%s\n\n"
+                                "Broj unosa: %d" % (fajl, self.db.broj_unosa()), parent=self.view)
+
+    export_xml = generisi
 
     def backup_baze(self) -> None:
-        """Kreira backup SQLite baze."""
-        db_file = self.db.db_file
-        if not os.path.exists(db_file):
-            messagebox.showerror("Greška", "Baza podataka ne postoji.")
+        folder = filedialog.askdirectory(parent=self.view, title="Izaberite folder za backup")
+        if not folder:
             return
-
-        backup_dir = filedialog.askdirectory(title="Odaberite folder za backup")
-        if not backup_dir:
-            return
-
-        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        backup_file = os.path.join(backup_dir, f"baza_{self.view.godina}_backup_{timestamp}.db")
-
         try:
-            self.db.zatvori()
-            shutil.copy2(db_file, backup_file)
-            self.db = Database(self.view._godina)
-            self.view.db = self.db
-            messagebox.showinfo("Backup", f"Backup uspešno kreiran:\n{backup_file}")
+            putanja = self.db.backup("rucno", folder=folder)
+            messagebox.showinfo("Backup", "Backup napravljen:\n%s" % putanja, parent=self.view)
         except Exception as e:
-            logger.error("Greška pri backup-u: %s", e)
-            messagebox.showerror("Greška", f"Greška pri backup-u: {e}")
-            self.db = Database(self.view._godina)
-            self.view.db = self.db
+            messagebox.showerror("Backup", "Backup nije uspeo:\n%s" % e, parent=self.view)
+
+    def otvori_folder_podataka(self) -> None:
+        webbrowser.open("file://" + folder_podataka())
 
     # ------------------------------------------------------------------
     # Undo / redo
     # ------------------------------------------------------------------
     def undo(self) -> None:
-        """Poništava poslednju operaciju (Ctrl+Z)."""
         rezultat = self.undo_stack.undo(self.db)
-        if rezultat:
-            self.view.osvezi_sve()
-            messagebox.showinfo("Undo", rezultat)
-        else:
-            messagebox.showinfo("Undo", "Nema operacija za poništavanje.")
+        self.view.osvezi_sve()
+        self.view.status(rezultat or "Nema operacija za poništavanje.")
 
     def redo(self) -> None:
-        """Ponavlja poslednju poništenu operaciju (Ctrl+Y)."""
         rezultat = self.undo_stack.redo(self.db)
-        if rezultat:
-            self.view.osvezi_sve()
-            messagebox.showinfo("Redo", rezultat)
-        else:
-            messagebox.showinfo("Redo", "Nema operacija za ponavljanje.")
-
-    # ------------------------------------------------------------------
-    # Drag & drop
-    # ------------------------------------------------------------------
-    def on_drop(self, event: tk.Event) -> None:
-        """Obrada drag & drop XML fajla.
-
-        Args:
-            event: Tkinter event sa putanjom fajla.
-        """
-        try:
-            putanja = event.data.strip()
-            if putanja.startswith('{') and putanja.endswith('}'):
-                putanja = putanja[1:-1]
-
-            if not putanja.lower().endswith('.xml'):
-                messagebox.showerror("Greška", "Fajl mora biti XML!")
-                return
-
-            from lxml import etree
-            tree = etree.parse(putanja)
-            root = tree.getroot()
-
-            # Proveri da li je OPPSS struktura
-            ns = "http://pid.purs.gov.rs"
-            if root.tag != f"{{{ns}}}PoreskaDeklaracija":
-                messagebox.showerror("Greška", "XML nije OPPSS struktura!")
-                return
-
-            # Učitaj podatke
-            db = Database(self.view.godina)
-            db.kreiraj_tabele()
-
-            for prijava in root.findall(f"{{{ns}}}OPPPSSPrijava"):
-                podaci = prijava.find(f"{{{ns}}}PodaciOPrijavi")
-                if podaci is None:
-                    continue
-
-                # Podaci o podnosiocu
-                podnosioc = podaci.find(f"{{{ns}}}PodaciOPodnosiocu")
-                if podnosioc is not None:
-                    pib = podnosioc.find(f"{{{ns}}}PIBJMBG")
-                    email = podnosioc.find(f"{{{ns}}}EPostaPodnosioca")
-                    telefon = podnosioc.find(f"{{{ns}}}TelefonPodnosioca")
-                    jmbg = podnosioc.find(f"{{{ns}}}JMBGPodnosioca")
-                    # Dodaj novog podnosioca iz XML-a i postavi kao aktivnog
-                    novi_id = db.dodaj_podnosioca({
-                        'naziv': 'Podnosilac (XML)',
-                        'pib_jmbg': pib.text if pib is not None else '',
-                        'email': email.text if email is not None else '',
-                        'telefon': telefon.text if telefon is not None else '',
-                        'jmbg': jmbg.text if jmbg is not None else '',
-                    })
-                    db.postavi_aktivnog(novi_id)
-
-                # Podaci o prometu
-                for promet in podaci.findall(f"{{{ns}}}PodaciOPrometu"):
-                    vrsta_prometa = promet.find(f"{{{ns}}}VrstaPrometa")
-                    vrsta_identifikatora = promet.find(f"{{{ns}}}VrstaIdentifikatora")
-                    identifikator = promet.find(f"{{{ns}}}Identifikator")
-                    ime_naziv = promet.find(f"{{{ns}}}ImeNaziv")
-                    opstina = promet.find(f"{{{ns}}}Opstina")
-                    adresa = promet.find(f"{{{ns}}}Adresa")
-                    email_osobe = promet.find(f"{{{ns}}}EPosta")
-                    telefon_osobe = promet.find(f"{{{ns}}}Telefon")
-                    broj_gazdinstva = promet.find(f"{{{ns}}}BrojGazdinstva")
-                    naziv_gazdinstva = promet.find(f"{{{ns}}}NazivGazdinstva")
-                    datum = promet.find(f"{{{ns}}}Datum")
-                    datum_do = promet.find(f"{{{ns}}}DatumDo")
-                    iznos = promet.find(f"{{{ns}}}IznosPrometa")
-
-                    db.dodaj_osobu({
-                        'vrsta_prometa': vrsta_prometa.text if vrsta_prometa is not None else '1',
-                        'vrsta_identifikatora': vrsta_identifikatora.text if vrsta_identifikatora is not None else '1',
-                        'identifikator': identifikator.text if identifikator is not None else '',
-                        'ime_naziv': ime_naziv.text if ime_naziv is not None else '',
-                        'opstina': opstina.text if opstina is not None else '',
-                        'adresa': adresa.text if adresa is not None else '',
-                        'email_osobe': email_osobe.text if email_osobe is not None else '',
-                        'telefon': telefon_osobe.text if telefon_osobe is not None else '',
-                        'broj_gazdinstva': broj_gazdinstva.text if broj_gazdinstva is not None else '',
-                        'naziv_gazdinstva': naziv_gazdinstva.text if naziv_gazdinstva is not None else '',
-                        'datum': datum.text if datum is not None else '',
-                        'datum_do': datum_do.text if datum_do is not None else '',
-                        'iznos_prometa': int(iznos.text) if iznos is not None else 0,
-                    })
-
-            db.zatvori()
-            self.view.osvezi_sve()
-            messagebox.showinfo("Učitano", f"XML fajl učitan: {putanja}")
-
-        except Exception as e:
-            messagebox.showerror("Greška", f"Greška pri učitavanju XML-a: {e}")
+        self.view.osvezi_sve()
+        self.view.status(rezultat or "Nema operacija za ponavljanje.")

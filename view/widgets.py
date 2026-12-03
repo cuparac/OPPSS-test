@@ -8,7 +8,7 @@ from typing import Any, Optional
 import tkinter as tk
 from tkinter import ttk
 
-from model.validacije import konvertuj_datum, TELEFON_DOZVOLJENI_ZNAKOVI
+from model.validacije import parsiraj_datum, TELEFON_DOZVOLJENI_ZNAKOVI
 
 
 def ocisti_telefon_unos(original: str) -> str:
@@ -114,8 +114,9 @@ class DatumEntry(ttk.Entry):
         Returns:
             True ako je datum ispravan, inače False.
         """
-        return konvertuj_datum(self.get()) is not None and len(
-            "".join(c for c in self.get() if c.isdigit())) == 8
+        # Ranije je proveravano samo da ima 8 cifara, pa su prolazili i
+        # nemogući datumi (31/02/2026, 45/13/2026).
+        return parsiraj_datum(self.get()) is not None
 
 
 class Kalendar(tk.Toplevel):

@@ -6,12 +6,14 @@ ProzorPretrage, ProzorStatistike.
 
 from __future__ import annotations
 
-from typing import Optional
+import datetime
+from typing import Dict, List, Optional
 
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-from model import Database, validan_jmbg
+from model import (Database, VRSTE_IDENTIFIKATORA, VRSTE_PROMETA, datum_za_prikaz,
+                   proveri_podnosioca, validan_jmbg)
 from view.widgets import vezi_samo_cifre_telefon
 
 
@@ -63,7 +65,7 @@ class ProzorFiltera(tk.Toplevel):
         # Filter po iznosu
         ttk.Label(okvir, text="Iznos (RSD):", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(0, 5))
         self.min_var = tk.StringVar(value="0")
-        self.max_var = tk.StringVar(value="999999999")
+        self.max_var = tk.StringVar(value="")
         ttk.Label(okvir, text="Min:").pack(anchor="w")
         ttk.Entry(okvir, textvariable=self.min_var, width=15).pack(anchor="w")
         ttk.Label(okvir, text="Max:").pack(anchor="w")
@@ -75,7 +77,6 @@ class ProzorFiltera(tk.Toplevel):
         ttk.Label(okvir, text="Datum:", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(0, 5))
         self.datum_var = tk.StringVar(value="Sve")
         ttk.Radiobutton(okvir, text="Sve", variable=self.datum_var, value="Sve").pack(anchor="w")
-        ttk.Radiobutton(okvir, text="Samo ove godine", variable=self.datum_var, value="godina").pack(anchor="w")
         ttk.Radiobutton(okvir, text="Samo ovog meseca", variable=self.datum_var, value="mesec").pack(anchor="w")
 
         ttk.Separator(okvir, orient="horizontal").pack(fill="x", pady=10)
@@ -103,213 +104,185 @@ class ProzorFiltera(tk.Toplevel):
 
 
 class ProzorPodnosioca(tk.Toplevel):
-    """Prozor za upravljanje podnosiocima prijave.
+    """Prozor za podnosioce: lista, podaci i godine izabranog podnosioca.
 
-    Attributes:
-        db: Database objekat.
-        godina: Godina za koju se unosi podnosioc.
-        entries: Rečnik polja za unos.
-        podnosioci: Lista svih podnosioca.
-        trenutni_id: ID trenutno izabranog podnosioca.
+    Prozor je modalan — pozivalac posle zatvaranja osvežava izbor u glavnom
+    prozoru.
     """
 
-    def __init__(self, parent: tk.Widget, db: Database, godina: str) -> None:
-        """Inicijalizuje ProzorPodnosioca.
+    POLJA = [("naziv", "Naziv podnosioca (za vas):"),
+             ("pib_jmbg", "PIB (9 cifara) ili JMBG (13 cifara):"),
+             ("email", "E-pošta (obavezno):"),
+             ("telefon", "Telefon:"),
+             ("jmbg", "JMBG podnosioca (13 cifara):")]
 
-        Args:
-            parent: Roditeljski widget.
-            db: Database objekat.
-            godina: Godina za koju se unosi podnosioc.
-        """
+    def __init__(self, parent: tk.Widget, db: Database, izabrani_id: Optional[int] = None,
+                 blokiraj: bool = True) -> None:
         super().__init__(parent)
-        self.title("Podaci o podnosiocu prijave - " + godina + ". godina")
-        self.grab_set()
-        self.resizable(True, True)
+        self.title("Podnosioci prijave")
+        self.transient(parent)
         self.db = db
-        self.godina = godina
-        self.podnosioci = db.ucitaj_sve_podnosioca()
         self.trenutni_id: Optional[int] = None
+        # Podnosilac koji je poslednji sačuvan — glavni prozor ga posle bira.
+        self.izabran_id: Optional[int] = None
 
-        okvir = ttk.Frame(self, padding=20)
+        okvir = ttk.Frame(self, padding=15)
         okvir.pack(fill="both", expand=True)
 
-        # Gornji deo - selektor podnosioca
-        gornji = ttk.Frame(okvir)
-        gornji.pack(fill="x", pady=(0, 10))
-        ttk.Label(gornji, text="Podnosioc:", font=("Segoe UI", 10, "bold")).pack(side="left", padx=(0, 5))
-        self.podnosioc_var = tk.StringVar()
-        self.podnosioc_combo = ttk.Combobox(gornji, textvariable=self.podnosioc_var, state="readonly", width=30)
-        self.podnosioc_combo.pack(side="left", padx=5)
-        self.podnosioc_combo.bind("<<ComboboxSelected>>", self._izabran_podnosioca)
-        ttk.Button(gornji, text="+ Novi", command=self._dodaj_podnosioca).pack(side="left", padx=2)
-        ttk.Button(gornji, text="- Obriši", command=self._obrisi_podnosioca).pack(side="left", padx=2)
-        ttk.Button(gornji, text="Aktivan", command=self._postavi_aktivnog).pack(side="left", padx=2)
+        levo = ttk.Frame(okvir)
+        levo.pack(side="left", fill="y", padx=(0, 15))
+        ttk.Label(levo, text="Podnosioci:", font=("Segoe UI", 10, "bold")).pack(anchor="w")
+        self.lista = tk.Listbox(levo, width=28, height=12, exportselection=False)
+        self.lista.pack(fill="y", expand=True, pady=5)
+        self.lista.bind("<<ListboxSelect>>", lambda e: self._izabran())
+        ttk.Button(levo, text="+ Novi podnosilac", command=self._novi).pack(fill="x", pady=2)
+        ttk.Button(levo, text="Obriši podnosioca", command=self._obrisi).pack(fill="x", pady=2)
 
-        # Forma za podatke
-        forma = ttk.Frame(okvir)
-        forma.pack(fill="x", pady=10)
-        ttk.Label(forma, text="Godina podnosenja: " + godina,
-                  font=("Segoe UI", 11, "bold")).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
-        self.entries = {}
-        polja = [("naziv", "Naziv podnosioca:"),
-                 ("pib_jmbg", "PIB (9 cifara) ili JMBG (13 cifara):"),
-                 ("email", "E-posta:"), ("telefon", "Telefon:"),
-                 ("jmbg", "JMBG podnosioca (13 cifara):")]
-        for row, (key, label) in enumerate(polja, start=1):
-            ttk.Label(forma, text=label).grid(row=row, column=0, sticky="w", pady=4)
-            e = ttk.Entry(forma, width=40)
-            e.grid(row=row, column=1, padx=10, pady=4)
-            self.entries[key] = e
-        self.status_jmbg = ttk.Label(forma, text="", font=("Segoe UI", 9), foreground="gray")
-        self.status_jmbg.grid(row=len(polja), column=2, sticky="w", padx=(5, 0))
-
-        def proveri(event: Optional[tk.Event] = None) -> None:
-            v = self.entries["jmbg"].get().strip()
-            if not v:
-                self.status_jmbg.config(text="")
-            elif len(v) == 13 and v.isdigit():
-                ok = validan_jmbg(v)
-                self.status_jmbg.config(text="[OK] ispravan" if ok else "[X] NEISPRAVAN!",
-                                        foreground="green" if ok else "red")
-            else:
-                self.status_jmbg.config(text="%d/13" % len(v), foreground="gray")
-
-        self.entries["jmbg"].bind("<KeyRelease>", proveri)
+        desno = ttk.Frame(okvir)
+        desno.pack(side="left", fill="both", expand=True)
+        self.naslov = ttk.Label(desno, text="", font=("Segoe UI", 11, "bold"))
+        self.naslov.grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 10))
+        self.entries: Dict[str, ttk.Entry] = {}
+        for red, (kljuc, opis) in enumerate(self.POLJA, start=1):
+            ttk.Label(desno, text=opis).grid(row=red, column=0, sticky="w", pady=4)
+            e = ttk.Entry(desno, width=36)
+            e.grid(row=red, column=1, padx=8, pady=4)
+            self.entries[kljuc] = e
+        self.status_jmbg = ttk.Label(desno, text="", font=("Segoe UI", 9))
+        self.status_jmbg.grid(row=len(self.POLJA), column=2, sticky="w")
+        self.entries["jmbg"].bind("<KeyRelease>", lambda e: self._proveri_jmbg())
         vezi_samo_cifre_telefon(self.entries["telefon"])
-        proveri()
 
-        dugmad = ttk.Frame(okvir)
-        dugmad.pack(fill="x", pady=15)
-        ttk.Button(dugmad, text="Sacuvaj", command=self.sacuvaj).pack(side="left", padx=5)
-        ttk.Button(dugmad, text="Ocisti sva polja", command=self.ocisti).pack(side="left", padx=5)
+        self.godine_label = ttk.Label(desno, text="", foreground="gray")
+        self.godine_label.grid(row=len(self.POLJA) + 1, column=0, columnspan=3, sticky="w", pady=(10, 0))
+
+        dugmad = ttk.Frame(desno)
+        dugmad.grid(row=len(self.POLJA) + 2, column=0, columnspan=3, sticky="w", pady=15)
+        ttk.Button(dugmad, text="Sačuvaj", command=self.sacuvaj).pack(side="left", padx=(0, 5))
+        ttk.Button(dugmad, text="Zatvori", command=self.destroy).pack(side="left")
+
+        self._osvezi_listu(izabrani_id)
+        if not self._podnosioci:
+            self._novi()
+        self.grab_set()
+        if blokiraj:
+            self.wait_window(self)
+
+    def _osvezi_listu(self, izaberi: Optional[int] = None) -> None:
+        self._podnosioci = self.db.ucitaj_sve_podnosioce()
+        self.lista.delete(0, "end")
+        for p in self._podnosioci:
+            self.lista.insert("end", "%s  (%s)" % (p["naziv"], p["pib_jmbg"] or "bez PIB-a"))
+        idx = next((i for i, p in enumerate(self._podnosioci) if p["id"] == izaberi), 0)
+        if self._podnosioci:
+            self.lista.selection_clear(0, "end")
+            self.lista.selection_set(idx)
+            self._izabran()
+
+    def _izabran(self) -> None:
+        sel = self.lista.curselection()
+        if not sel:
+            return
+        p = self._podnosioci[sel[0]]
+        self.trenutni_id = p["id"]
+        for k, e in self.entries.items():
+            e.delete(0, "end")
+            e.insert(0, p.get(k) or "")
+        godine = self.db.godine_podnosioca(p["id"])
+        self.naslov.config(text="Podnosilac: " + p["naziv"])
+        self.godine_label.config(text="Godine: " + (", ".join(godine) if godine else "nema (dodaje se iz glavnog prozora)"))
+        self._proveri_jmbg()
+
+    def _novi(self) -> None:
+        self.trenutni_id = None
+        self.lista.selection_clear(0, "end")
         for e in self.entries.values():
-            e.bind("<Return>", lambda ev: self.sacuvaj())
+            e.delete(0, "end")
+        self.naslov.config(text="Novi podnosilac")
+        self.godine_label.config(text="Posle čuvanja dobija tekuću godinu (%s)." % datetime.date.today().year)
+        self.status_jmbg.config(text="")
+        self.entries["naziv"].focus_set()
 
-        # Inicijalno učitaj podatke
-        self._osvezi_listu()
-        if self.podnosioci:
-            self.podnosioc_combo.current(0)
-            self._izabran_podnosioca()
+    def _proveri_jmbg(self) -> None:
+        v = self.entries["jmbg"].get().strip()
+        if not v:
+            self.status_jmbg.config(text="")
+        elif len(v) == 13 and v.isdigit():
+            ok = validan_jmbg(v)
+            self.status_jmbg.config(text="ispravan" if ok else "NEISPRAVAN", foreground="green" if ok else "red")
+        else:
+            self.status_jmbg.config(text="%d/13" % len(v), foreground="gray")
 
-    def _osvezi_listu(self) -> None:
-        """Osvežava listu podnosioca u combobox-u."""
-        self.podnosioci = self.db.ucitaj_sve_podnosioca()
-        vrednosti = [f"{p['id']}: {p['naziv']}" for p in self.podnosioci]
-        self.podnosioc_combo['values'] = vrednosti
-        if self.podnosioci:
-            if self.trenutni_id is None:
-                self.podnosioc_combo.current(0)
-            else:
-                for i, p in enumerate(self.podnosioci):
-                    if p['id'] == self.trenutni_id:
-                        self.podnosioc_combo.current(i)
-                        break
-
-    def _izabran_podnosioca(self, event: Optional[tk.Event] = None) -> None:
-        """Učitava podatke izabranog podnosioca u formu."""
-        izbor = self.podnosioc_var.get()
-        if not izbor:
-            return
-        try:
-            id_str = izbor.split(":")[0]
-            self.trenutni_id = int(id_str)
-        except (ValueError, IndexError):
-            return
-        p = self.db.ucitaj_podnosioca(self.trenutni_id)
-        if p:
-            for key in self.entries:
-                self.entries[key].delete(0, "end")
-                self.entries[key].insert(0, p.get(key, ""))
-
-    def _dodaj_podnosioca(self) -> None:
-        """Dodaje novog podnosioca."""
-        novi = {
-            'naziv': f"Podnosilac {len(self.podnosioci) + 1}",
-            'pib_jmbg': '',
-            'email': '',
-            'telefon': '',
-            'jmbg': '',
-        }
-        id = self.db.dodaj_podnosioca(novi)
-        self._osvezi_listu()
-        self.podnosioc_var.set(f"{id}: {novi['naziv']}")
-        self._izabran_podnosioca()
-        messagebox.showinfo("Dodato", f"Novi podnosioc dodat (ID: {id}).", parent=self)
-
-    def _obrisi_podnosioca(self) -> None:
-        """Briše izabranog podnosioca."""
+    def sacuvaj(self) -> bool:
+        d = {k: e.get().strip() for k, e in self.entries.items()}
+        greske, upozorenja = proveri_podnosioca(d)
+        if greske:
+            messagebox.showerror("Podnosilac nije sačuvan", "Ispravite sledeće:\n\n• " + "\n• ".join(greske),
+                                 parent=self)
+            return False
+        if upozorenja and not messagebox.askyesno(
+                "Upozorenje", "\n".join(upozorenja) + "\n\nDa li ipak želite da sačuvate?", parent=self):
+            return False
         if self.trenutni_id is None:
-            messagebox.showwarning("Upozorenje", "Nije izabran podnosioc.", parent=self)
+            self.trenutni_id = self.db.dodaj_podnosioca(d, str(datetime.date.today().year))
+        else:
+            self.db.sacuvaj_podnosioca(d, self.trenutni_id)
+        self.izabran_id = self.trenutni_id
+        self._osvezi_listu(self.trenutni_id)
+        messagebox.showinfo("Sačuvano", "Podaci o podnosiocu su sačuvani.", parent=self)
+        return True
+
+    def _obrisi(self) -> None:
+        if self.trenutni_id is None:
             return
-        if not messagebox.askyesno("Potvrda brisanja",
-                                   "Obrisati izabranog podnosioca?\n\n(Unosi osoba u tabeli ostaju netaknuti!)",
-                                   parent=self):
+        p = self.db.ucitaj_podnosioca(self.trenutni_id) or {}
+        broj = self.db.broj_unosa_podnosioca(self.trenutni_id)
+        poruka = "Obrisati podnosioca „%s“?" % p.get("naziv", "")
+        if broj:
+            poruka += ("\n\nPAŽNJA: biće obrisano i svih %d njegovih unosa (sve godine).\n"
+                       "Pre brisanja se pravi backup baze." % broj)
+        if not messagebox.askyesno("Brisanje podnosioca", poruka, parent=self):
+            return
+        if broj and not messagebox.askyesno("Potvrda", "Jeste li sigurni? Brišu se i unosi.", parent=self):
             return
         self.db.obrisi_podnosioca(self.trenutni_id)
         self.trenutni_id = None
         self._osvezi_listu()
-        if self.podnosioci:
-            self.podnosioc_combo.current(0)
-            self._izabran_podnosioca()
-        else:
-            for e in self.entries.values():
-                e.delete(0, "end")
+        if not self._podnosioci:
+            self._novi()
 
-    def _postavi_aktivnog(self) -> None:
-        """Postavlja izabranog podnosioca kao aktivnog."""
-        if self.trenutni_id is None:
-            messagebox.showwarning("Upozorenje", "Nije izabran podnosioc.", parent=self)
-            return
-        self.db.postavi_aktivnog(self.trenutni_id)
-        self._osvezi_listu()
-        messagebox.showinfo("Aktivno", "Izabrani podnosioc je sada aktivan.", parent=self)
 
-    def sacuvaj(self) -> None:
-        """Čuva podatke o podnosiocu u bazu."""
-        d = {k: e.get().strip() for k, e in self.entries.items()}
-        # Ako je baza prazna, dozvoljeno je kreiranje prvog podnosioca direktno
-        # iz forme (korisnik ne mora prvo da klikne "+ Novi").
-        novi = self.trenutni_id is None and not self.podnosioci
-        if self.trenutni_id is None and not novi:
-            messagebox.showwarning("Upozorenje", "Nije izabran podnosioc.", parent=self)
-            return
-        if not all(d.values()):
-            messagebox.showwarning("Upozorenje", "Popunite SVA polja!", parent=self)
-            return
-        if not validan_jmbg(d["jmbg"]):
-            if not messagebox.askyesno("Upozorenje",
-                                       "JMBG podnosioca (%s) NE prolazi proveru kontrolne cifre!\n\nDa li ipak zelite da sacuvate?" % d["jmbg"],
-                                       parent=self):
-                return
-        broj = d["pib_jmbg"].strip()
-        if not (len(broj) in (9, 13) and broj.isdigit()):
-            messagebox.showerror("Greska", "Polje 'PIB ili JMBG' mora imati TACNO 9 cifara (PIB) ili TACNO 13 cifara (JMBG)!", parent=self)
-            return
-        if novi:
-            # Red se kreira tek posle svih provera, da ne ostane prazan zapis.
-            self.trenutni_id = self.db.dodaj_podnosioca(d)
-        else:
-            self.db.sacuvaj_podnosioca(d, self.trenutni_id)
-        # Ako nijedan podnosilac nije aktivan, ovaj postaje aktivan - inače
-        # generisanje XML prijave ne može da nađe podnosioca.
-        if self.db.ucitaj_podnosioca() is None and self.trenutni_id is not None:
-            self.db.postavi_aktivnog(self.trenutni_id)
-        self._osvezi_listu()
-        messagebox.showinfo("Sacuvano", "Podaci o podnosiocu su sacuvani.", parent=self)
+class ProzorGresaka(tk.Toplevel):
+    """Prozor sa spiskom grešaka (može ih biti stotine — zato tekst sa klizačem)."""
 
-    def ocisti(self) -> None:
-        """Briše sve podatke o podnosiocu za izabranu godinu."""
-        if self.trenutni_id is None:
-            messagebox.showinfo("Ciscenje", "Nema podnosioca za čišćenje.", parent=self)
-            return
-        if messagebox.askyesno("Potvrda ciscenja",
-                               "Obrisati SVE podatke o podnosiocu?\n\n(Unosi osoba u tabeli ostaju netaknuti!)",
-                               parent=self):
-            for e in self.entries.values():
-                e.delete(0, "end")
-            self.db.sacuvaj_podnosioca({'naziv': '', 'pib_jmbg': '', 'email': '', 'telefon': '', 'jmbg': ''}, self.trenutni_id)
-            self.status_jmbg.config(text="")
-            messagebox.showinfo("Ocisceno", "Podaci o podnosiocu su obrisani.", parent=self)
+    def __init__(self, parent: tk.Widget, naslov: str, uvod: str, stavke: List[str]) -> None:
+        super().__init__(parent)
+        self.title(naslov)
+        self.transient(parent)
+        self.geometry("760x420")
+        okvir = ttk.Frame(self, padding=12)
+        okvir.pack(fill="both", expand=True)
+        ttk.Label(okvir, text=uvod, wraplength=720, justify="left",
+                  font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(0, 8))
+        # Dugmad se pakuju PRE teksta (side="bottom"), inače ih tekst izgura van prozora.
+        dugmad = ttk.Frame(okvir)
+        dugmad.pack(side="bottom", fill="x", pady=(8, 0))
+        ttk.Button(dugmad, text="Kopiraj spisak", command=lambda: self._kopiraj(stavke)).pack(side="left")
+        ttk.Button(dugmad, text="Zatvori", command=self.destroy).pack(side="right")
+        tekst_okvir = ttk.Frame(okvir)
+        tekst_okvir.pack(fill="both", expand=True)
+        self.tekst = tk.Text(tekst_okvir, wrap="word", font=("Segoe UI", 10), height=12)
+        sb = ttk.Scrollbar(tekst_okvir, command=self.tekst.yview)
+        self.tekst.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.tekst.pack(side="left", fill="both", expand=True)
+        self.tekst.insert("1.0", "\n".join(("• " + s) if s and not s.startswith("•") else s for s in stavke))
+        self.tekst.configure(state="disabled")
+        self.bind("<Escape>", lambda e: self.destroy())
+
+    def _kopiraj(self, stavke: List[str]) -> None:
+        self.clipboard_clear()
+        self.clipboard_append("\n".join(stavke))
 
 
 class ProzorPretrage(tk.Toplevel):
@@ -349,9 +322,11 @@ class ProzorPretrage(tk.Toplevel):
         ttk.Button(okvir, text="Prikaži sve", command=self.prikazi_sve).grid(row=0, column=4, padx=5)
 
         kolone = ("id", "tip", "identifikator", "ime_naziv", "opstina", "datum", "iznos")
+        naslovi = {"id": "R.br", "tip": "Vrsta", "identifikator": "JMBG/PIB/EBS",
+                   "ime_naziv": "Ime / naziv", "opstina": "Opština", "datum": "Datum OD", "iznos": "Iznos"}
         self.tree = ttk.Treeview(okvir, columns=kolone, show="headings", height=15)
         for k in kolone:
-            self.tree.heading(k, text=k)
+            self.tree.heading(k, text=naslovi[k])
             self.tree.column(k, width=80)
         self.tree.column("ime_naziv", width=150)
         self.tree.grid(row=1, column=0, columnspan=5, pady=10, sticky="nsew")
@@ -369,23 +344,20 @@ class ProzorPretrage(tk.Toplevel):
         if not vrednost:
             return
 
-        rezultati = self.db.pretrazi_po(kriterijum, vrednost)
-        self.tree.delete(*self.tree.get_children())
-        for r in rezultati:
-            self.tree.insert("", "end", values=(
-                r['id'], r['vrsta_identifikatora'], r['identifikator'],
-                r['ime_naziv'], r['opstina'], r['datum'], r['iznos_prometa']
-            ))
+        self._prikazi(self.db.pretrazi_po(kriterijum, vrednost))
 
     def prikazi_sve(self) -> None:
-        """Prikazuje sve unose iz baze."""
-        ljudi = self.db.ucitaj_ljude()
+        """Prikazuje sve unose izabranog podnosioca i godine."""
+        self._prikazi(self.db.ucitaj_ljude())
+
+    def _prikazi(self, redovi: list) -> None:
+        redni = {o["id"]: i for i, o in enumerate(self.db.ucitaj_ljude(), start=1)}
         self.tree.delete(*self.tree.get_children())
-        for r in ljudi:
+        for r in redovi:
             self.tree.insert("", "end", values=(
-                r['id'], r['vrsta_identifikatora'], r['identifikator'],
-                r['ime_naziv'], r['opstina'], r['datum'], r['iznos_prometa']
-            ))
+                redni.get(r["id"], ""), VRSTE_IDENTIFIKATORA.get(r["vrsta_identifikatora"], ""),
+                r["identifikator"], r["ime_naziv"], r["opstina"], datum_za_prikaz(r["datum"]),
+                format(r["iznos_prometa"], ",").replace(",", ".")))
 
 
 class ProzorStatistike(tk.Toplevel):

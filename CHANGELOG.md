@@ -4,6 +4,98 @@ Sve značajne izmene OPPSS Generatora su dokumentovane u ovom fajlu.
 
 ---
 
+## [17.0] — 2026-12-03
+
+Verzija pripremljena za upotrebu kao glavni program za unos. Nastala posle
+pregleda v16, u kome je utvrđeno da XML iz v16 ne prolazi zvaničnu šemu.
+
+### Posle probe na Mac-u (2026-12-03)
+- **`NAPRAVI_EXE.bat`** — .exe za Windows jednim dvoklikom (32- ili 64-bitni,
+  prema instaliranom Pythonu); uputstvo za .exe prepravljeno.
+- Dugmad na dnu glavnog prozora i prozora sa greškama više ne ispadaju van
+  prozora; kolona Iznos staje u tabelu.
+- **Unos → Poništi / Ponovi** u meniju (pre samo prečica); na Mac-u i Cmd+Z.
+- Datum se prihvata i kao 8 cifara (`01052025`), npr. kad se nalepi.
+- Prepis podataka po JMBG-u radi i kad se broj nalepi ili se pređe na
+  sledeće polje, i ne prepisuje ponovo (ne briše ručne ispravke).
+
+### XML prijava
+- **XML po zvaničnoj šemi `opps.xsd`.** Ugrađena šema u v16 nije bila
+  zvanična, pa je program pravio XML koji portal ne bi prihvatio. Ispravljeni
+  su nazivi elemenata (`IdentifikatorIzvrsiocaPrometa`, `ImePrezimeNaziv`,
+  `OpstinaPrebivalista`, `ElektronskaAdresa`, `BrojPoljoprivrednogGazdinstva`,
+  `NazivPoljoprivrednogGazdinstva`, `DatumOd`) i redosled (`IznosPrometa` pre
+  datuma). Dodat je obavezan `RedniBroj`.
+- **Prazna neobavezna polja se izostavljaju.** Šema ne dozvoljava prazna polja,
+  a v16 je uvek slao prazna polja gazdinstva.
+- **Provera protiv `opps.xsd` iz fajla**, umesto ugrađene kopije. Bez šeme XML
+  se ne pravi.
+- **Greške po unosu i polju**, npr. „Unos br. 3 (Petar Petrović): Datum OD nije
+  ispravan“, umesto „XML ne prolazi XSD validaciju“. XML se ne snima dok sve
+  nije ispravno.
+- XML ima UTF-8 deklaraciju. Ime fajla sadrži podnosioca i godinu, a program
+  uvek pita gde da se snimi, uz predlog foldera `prijave/` (v16 je dugmetom
+  tiho pisao u trenutni folder).
+
+### Podnosioci i godine
+- **Jedna baza** `podaci/opps.db` umesto posebnog fajla za svaku godinu.
+- **Svaki podnosilac ima svoje godine.** Na vrhu prozora se bira podnosilac,
+  a zatim njegova godina. Dodato je „+ Nova godina“ i uklanjanje prazne godine.
+  Unosi su vezani za podnosioca i godinu.
+- Program pamti poslednji izbor i ne otvara automatski novu kalendarsku godinu.
+- Ukinut je koncept „aktivnog“ podnosioca.
+- **Prenos starih baza** `baza_GGGG.db`: nudi se automatski ili preko menija.
+  Podnosioci se spajaju po PIB/JMBG, a stari fajlovi se ne menjaju.
+
+### Validacija (usklađena sa šemom i portalom)
+- E-pošta izvršioca prometa nije obavezna. Ako je uneta, proverava se po
+  šablonu iz šeme.
+- Broj i naziv gazdinstva nisu obavezni.
+- E-pošta podnosioca je obavezna.
+- **Datumi se stvarno proveravaju.** v16 je prihvatao `31/02/2026` i
+  `45/13/2026`. Datumi moraju biti i u izabranoj godini.
+- Dodata provera kontrolne cifre PIB-a (upozorenje). JMBG i PIB sa
+  neispravnom kontrolnom cifrom daju upozorenje i čuvaju se samo uz potvrdu.
+- Provera dužine polja (255, odnosno 2000 znakova za naziv gazdinstva).
+- `validan_jmbg` više ne baca izuzetak za kraće unose. Ranije je zbog toga
+  čuvanje podnosioca tiho pucalo.
+
+### Ispravljene greške iz v16
+- **Undo posle promene godine brisao je tuđi unos.** Undo stek se sada prazni
+  pri promeni podnosioca ili godine, a operacije čuvaju pun red sa istim id-jem.
+- **Undo/redo brisanja nije radio** (vraćeni unos dobijao je novi id).
+- **„Zameni“ kod duplikata nije moglo da se poništi.** Sada je to jedna
+  transakcija i može da se poništi.
+- **Uvoz CSV-a upisivao je loše redove** i prijavljivao „uvezeno 0“. Sada se
+  sve proverava, a ako je ijedan red loš, ne uvozi se ništa. Ponovni uvoz ne
+  pravi duplikate.
+- **Uvoz XML-a upisivao je `None`.** Svaki uvoz pravio je i novog podnosioca.
+  Sada se uvozi zvanični format (i stari iz v16) u izabranog podnosioca i
+  godinu, uz iste provere kao CSV.
+- **Prevlačenje fajla (drag & drop) nikad nije radilo** i uklonjeno je. Zamena
+  je meni „Uvezi XML prijavu“.
+- **Čuvao se samo jedan backup**, prepisivan pri svakom pokretanju. Sada se
+  čuva poslednjih 30 (SQLite backup API), uz automatski backup pre uvoza,
+  brisanja i prenosa.
+- **Baza, backup i log tražili su se u trenutnom folderu.** Kad se program
+  pokrene iz prečice, otvarala se prazna baza. Sada su u `podaci/` pored
+  programa.
+- **Neuhvaćene greške** (npr. pri generisanju XML-a) samo su se ispisivale u
+  konzolu. Sada se prikazuju korisniku i upisuju u log.
+- **Sortiranje je sortiralo samo trenutnu stranu** od 100 unosa. Sada sortiranje
+  i filter važe za sve unose. Uključen filter se jasno prikazuje.
+- Grupne operacije (uvoz, prenos, zamena) izvršavaju se u transakciji: cele ili
+  nikako.
+
+### Ostalo
+- Ulazna tačka je `opps_generator_gui.py`.
+- CLI verzija nije prebačena u v17.
+- JSON migracija (verzije pre v13) je uklonjena.
+- Testovi u projektu: `tests/test_v17.py` (24 testa, uključujući proveru XML-a
+  protiv zvanične šeme i unos kroz pravi prozor).
+
+---
+
 ## [16.0] — 2026-10-07
 
 ### Arhitektura

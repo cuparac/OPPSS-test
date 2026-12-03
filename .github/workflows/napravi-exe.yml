@@ -1,0 +1,67 @@
+# Pravi OPPS_Generator_v17_64bit.exe i _32bit.exe na Windows-u.
+# Pokreće se na svaki push na granu v17, ili ručno (Actions → Napravi exe → Run workflow).
+# Gotovi .exe fajlovi: Actions → poslednji build → Artifacts (na dnu stranice).
+name: Napravi exe
+
+on:
+  push:
+    branches: [v17]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  exe:
+    name: Windows ${{ matrix.bita }}-bit
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            bita: 64
+          - arch: x86
+            bita: 32
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          architecture: ${{ matrix.arch }}
+
+      - name: Instalacija paketa
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "lxml>=4.6" reportlab pyinstaller
+
+      - name: Matplotlib (grafikoni, samo 64-bit)
+        if: matrix.bita == 64
+        run: python -m pip install --only-binary ":all:" matplotlib
+
+      - name: Testovi
+        run: python -m unittest discover -s tests -v
+
+      - name: PyInstaller
+        run: >
+          python -m PyInstaller --noconfirm --clean --onefile --windowed
+          --name "OPPS_Generator_v17_${{ matrix.bita }}bit"
+          --add-data "opps.xsd;."
+          opps_generator_gui.py
+
+      - name: Provera da exe postoji
+        shell: pwsh
+        run: |
+          $f = "dist/OPPS_Generator_v17_${{ matrix.bita }}bit.exe"
+          if (-not (Test-Path $f)) { throw "Nema $f" }
+          "{0:N1} MB" -f ((Get-Item $f).Length / 1MB)
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OPPS_Generator_v17_${{ matrix.bita }}bit
+          path: |
+            dist/OPPS_Generator_v17_${{ matrix.bita }}bit.exe
+            README.md
+            kreiranje_exe_uputstvo.txt
+          retention-days: 30

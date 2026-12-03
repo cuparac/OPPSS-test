@@ -1,0 +1,348 @@
+"""Testovi za OPPS Generator v17.
+
+Pokretanje iz foldera v17:
+    python -m unittest discover -s tests -v
+
+Svaki test radi u privremenom folderu (promenljiva OPPS_PODACI), pa prave
+podatke ne dira.
+"""
+
+from __future__ import annotations
+
+import glob
+import os
+import shutil
+import sqlite3
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+KOREN = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, KOREN)
+
+from lxml import etree  # noqa: E402
+
+from model import (Database, GreskaPrijave, GreskaUvoza, generisi_xml,  # noqa: E402
+                   procitaj_xml_prijavu, proveri_unos, uvezi_staru_bazu, validan_jmbg,
+                   validan_pib, parsiraj_datum)
+from model import database as dbmod  # noqa: E402
+
+SEMA = etree.XMLSchema(etree.parse(os.path.join(KOREN, "opps.xsd")))
+
+JMBG = "0101990710008"  # ispravan (kontrolna cifra)
+PODNOSILAC = dict(naziv="Otkup DOO", pib_jmbg="104052135", email="otkup@primer.rs",
+                  telefon="011/123-456", jmbg=JMBG)
+
+
+def unos(**kw):
+    d = dict(vrsta_prometa="1", vrsta_identifikatora="1", identifikator=JMBG,
+             ime_naziv="Petar Petrović", opstina="Novi Sad", adresa="Glavna 1",
+             email_osobe="", telefon="060 123 4567", broj_gazdinstva="", naziv_gazdinstva="",
+             datum="2026-03-01", datum_do="2026-03-05", iznos_prometa=15000)
+    d.update(kw)
+    return d
+
+
+class Osnova(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.env = mock.patch.dict(os.environ, {"OPPS_PODACI": os.path.join(self.tmp, "podaci")})
+        self.env.start()
+        self.db = Database()
+        self.pid = self.db.dodaj_podnosioca(PODNOSILAC, "2026")
+        self.db.postavi_kontekst(self.pid, "2026")
+
+    def tearDown(self):
+        self.db.zatvori()
+        self.env.stop()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+class TestValidacije(unittest.TestCase):
+    def test_jmbg(self):
+        self.assertTrue(validan_jmbg(JMBG))
+        self.assertFalse(validan_jmbg("0101990710006"))
+        self.assertFalse(validan_jmbg("123"))  # ranije je bacao izuzetak
+
+    def test_pib(self):
+        self.assertTrue(validan_pib("104052135"))
+        self.assertFalse(validan_pib("104052136"))
+
+    def test_nemoguc_datum(self):
+        self.assertIsNone(parsiraj_datum("31/02/2026"))
+        self.assertIsNone(parsiraj_datum("45/13/2026"))
+        self.assertEqual(str(parsiraj_datum("05.03.2026.")), "2026-03-05")
+        self.assertEqual(str(parsiraj_datum("05032026")), "2026-03-05")
+        self.assertIsNone(parsiraj_datum("31022026"))
+
+    def test_email_nije_obavezan_ali_mora_biti_ispravan(self):
+        self.assertEqual(proveri_unos(unos(email_osobe=""), "2026")[0], [])
+        self.assertTrue(proveri_unos(unos(email_osobe="loš mejl"), "2026")[0])
+
+    def test_datum_van_godine(self):
+        g, _ = proveri_unos(unos(datum="2025-12-30", datum_do="2026-01-02"), "2026")
+        self.assertTrue(any("2026. godini" in x for x in g))
+
+
+class TestXml(Osnova):
+    def test_minimalan_unos_prolazi_zvanicnu_semu(self):
+        self.db.dodaj_osobu(unos())
+        xml = generisi_xml(self.db)
+        doc = etree.fromstring(xml)
+        self.assertTrue(SEMA.validate(doc), SEMA.error_log)
+        self.assertNotIn(b"ElektronskaAdresa", xml)
+        self.assertNotIn(b"Gazdinstva", xml)
+        self.assertIn(b"<RedniBroj>1</RedniBroj>", xml)
+
+    def test_sva_polja_prolaze_zvanicnu_semu(self):
+        self.db.dodaj_osobu(unos(email_osobe="pera@mail.rs", broj_gazdinstva="123456789012",
+                                 naziv_gazdinstva="Gazdinstvo Petrović", vrsta_prometa="2"))
+        self.db.dodaj_osobu(unos(vrsta_identifikatora="0", identifikator="103920327"))
+        self.assertTrue(SEMA.validate(etree.fromstring(generisi_xml(self.db))), SEMA.error_log)
+
+    def test_greske_navode_unos_i_polje(self):
+        self.db.dodaj_osobu(unos())
+        self.db.dodaj_osobu(unos(ime_naziv="Marko", email_osobe="x@", datum="2026-02-31"))
+        with self.assertRaises(GreskaPrijave) as cm:
+            generisi_xml(self.db)
+        tekst = "\n".join(cm.exception.greske)
+        self.assertIn("Unos br. 2 (Marko", tekst)
+        self.assertIn("E-pošta", tekst)
+        self.assertIn("Datum OD", tekst)
+
+    def test_email_podnosioca_obavezan(self):
+        self.db.sacuvaj_podnosioca(dict(PODNOSILAC, email=""), self.pid)
+        self.db.dodaj_osobu(unos())
+        with self.assertRaises(GreskaPrijave) as cm:
+            generisi_xml(self.db)
+        self.assertIn("E-pošta podnosioca je obavezna", "\n".join(cm.exception.greske))
+
+    def test_prazna_prijava(self):
+        with self.assertRaises(GreskaPrijave):
+            generisi_xml(self.db)
+
+    def test_xml_uvoz_pa_izvoz_daje_isti_xml(self):
+        self.db.dodaj_osobu(unos(broj_gazdinstva="1234"))
+        self.db.dodaj_osobu(unos(ime_naziv="Jovan", iznos_prometa=99))
+        xml1 = generisi_xml(self.db)
+        putanja = os.path.join(self.tmp, "p.xml")
+        with open(putanja, "wb") as f:
+            f.write(xml1)
+        drugi = self.db.dodaj_podnosioca(dict(PODNOSILAC, naziv="Drugi"), "2026")
+        self.db.postavi_kontekst(drugi, "2026")
+        self.db.uvezi_unose(procitaj_xml_prijavu(putanja)["unosi"])
+        self.assertNotIn(b"None", generisi_xml(self.db))
+        self.assertEqual(generisi_xml(self.db).count(b"<PodaciOPrometu>"), 2)
+
+
+class TestPodnosilacGodine(Osnova):
+    def test_unosi_odvojeni_po_podnosiocu_i_godini(self):
+        self.db.dodaj_osobu(unos())
+        drugi = self.db.dodaj_podnosioca(dict(PODNOSILAC, naziv="Drugi"), "2025")
+        self.assertEqual(self.db.godine_podnosioca(drugi), ["2025"])
+        self.assertEqual(self.db.godine_podnosioca(self.pid), ["2026"])
+        self.db.postavi_kontekst(drugi, "2025")
+        self.assertEqual(self.db.broj_unosa(), 0)
+        self.db.dodaj_godinu(self.pid, "2025")
+        self.db.postavi_kontekst(self.pid, "2025")
+        self.assertEqual(self.db.broj_unosa(), 0)
+        self.db.postavi_kontekst(self.pid, "2026")
+        self.assertEqual(self.db.broj_unosa(), 1)
+
+    def test_poslednji_izbor_se_pamti(self):
+        self.assertEqual(self.db.poslednji_izbor(), (self.pid, "2026"))
+
+    def test_ne_moze_ukloniti_godinu_sa_unosima(self):
+        self.db.dodaj_osobu(unos())
+        with self.assertRaises(ValueError):
+            self.db.ukloni_godinu(self.pid, "2026")
+
+    def test_brisanje_podnosioca_brise_njegove_unose(self):
+        self.db.dodaj_osobu(unos())
+        self.db.obrisi_podnosioca(self.pid)
+        self.assertEqual(self.db.conn.execute("SELECT COUNT(*) FROM unosi").fetchone()[0], 0)
+
+
+class TestUndo(Osnova):
+    def setUp(self):
+        super().setUp()
+        from controller import UndoStack
+        self.u = UndoStack()
+
+    def test_brisanje_undo_redo(self):
+        id = self.db.dodaj_osobu(unos())
+        red = self.db.ucitaj_unos(id)
+        self.db.obrisi_osobu(id)
+        self.u.push("obrisi", red)
+        self.u.undo(self.db)
+        self.assertEqual(self.db.ucitaj_unos(id)["ime_naziv"], "Petar Petrović")  # isti id
+        self.u.redo(self.db)
+        self.assertEqual(self.db.broj_unosa(), 0)  # ranije je ostajao u bazi
+
+    def test_dodavanje_undo_redo_undo(self):
+        id = self.db.dodaj_osobu(unos())
+        self.u.push("dodaj", self.db.ucitaj_unos(id))
+        self.u.undo(self.db)
+        self.u.redo(self.db)
+        self.u.undo(self.db)
+        self.assertEqual(self.db.broj_unosa(), 0)
+
+    def test_zameni_moze_da_se_ponisti(self):
+        stari = self.db.ucitaj_unos(self.db.dodaj_osobu(unos(iznos_prometa=100)))
+        novi_id = self.db.zameni_osobu(stari["id"], unos(iznos_prometa=200))
+        self.u.push("zameni", {"stari": stari, "novi": self.db.ucitaj_unos(novi_id)})
+        self.u.undo(self.db)
+        self.assertEqual([o["iznos_prometa"] for o in self.db.ucitaj_ljude()], [100])
+
+    def test_undo_ne_dira_drugog_podnosioca(self):
+        id = self.db.dodaj_osobu(unos())
+        self.u.push("dodaj", self.db.ucitaj_unos(id))
+        drugi = self.db.dodaj_podnosioca(dict(PODNOSILAC, naziv="Drugi"), "2026")
+        self.db.postavi_kontekst(drugi, "2026")
+        drugi_id = self.db.dodaj_osobu(unos())
+        self.u.undo(self.db)  # briše SAMO unos koji je dodat (po id-ju)
+        self.assertIsNotNone(self.db.ucitaj_unos(drugi_id))
+
+
+class TestUvozCsv(Osnova):
+    def _csv(self, tekst):
+        p = os.path.join(self.tmp, "u.csv")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(tekst)
+        return p
+
+    def test_los_red_nista_ne_uvozi(self):
+        p = self._csv("vrsta_prometa;vrsta_identifikatora;identifikator;ime_naziv;opstina;adresa;"
+                      "telefon;datum;datum_do;iznos_prometa\n"
+                      "1;1;%s;Ok;NS;A 1;060111222;01.03.2026;02.03.2026;100\n"
+                      "9;1;123;;;;abc;99.99.2026;x;nije_broj\n" % JMBG)
+        with self.assertRaises(GreskaUvoza) as cm:
+            self.db.uvezi_unose(self.db.procitaj_csv(p))
+        self.assertTrue(any(g.startswith("Red 3") for g in cm.exception.greske))
+        self.assertEqual(self.db.broj_unosa(), 0)
+
+    def test_izvoz_uvoz_bez_dupliranja(self):
+        self.db.dodaj_osobu(unos())
+        p = os.path.join(self.tmp, "e.csv")
+        self.db.export_csv(p)
+        r = self.db.uvezi_unose(self.db.procitaj_csv(p))
+        self.assertEqual((r["uvezeno"], r["preskoceno"]), (0, 1))
+        drugi = self.db.dodaj_podnosioca(dict(PODNOSILAC, naziv="Drugi"), "2026")
+        self.db.postavi_kontekst(drugi, "2026")
+        self.assertEqual(self.db.uvezi_unose(self.db.procitaj_csv(p))["uvezeno"], 1)
+
+
+class TestBackupIPrenos(Osnova):
+    def test_cuva_se_vise_backupa(self):
+        for _ in range(dbmod.BROJ_BACKUPA + 5):
+            self.db.backup("test")
+        n = len(glob.glob(os.path.join(os.environ["OPPS_PODACI"], "backup", "opps_*.db")))
+        self.assertEqual(n, dbmod.BROJ_BACKUPA)
+
+    def _stara_baza(self, godina, podnosioci, ljudi):
+        p = os.path.join(self.tmp, "baza_%s.db" % godina)
+        c = sqlite3.connect(p)
+        c.execute("CREATE TABLE podnosioc (id INTEGER PRIMARY KEY AUTOINCREMENT, naziv TEXT NOT NULL, "
+                  "pib_jmbg TEXT, email TEXT, telefon TEXT, jmbg TEXT, aktivan INTEGER DEFAULT 0)")
+        c.execute("CREATE TABLE ljudi (id INTEGER PRIMARY KEY AUTOINCREMENT, godina TEXT, vrsta_prometa TEXT, "
+                  "vrsta_identifikatora TEXT, identifikator TEXT, ime_naziv TEXT, opstina TEXT, adresa TEXT, "
+                  "email_osobe TEXT, telefon TEXT, broj_gazdinstva TEXT, naziv_gazdinstva TEXT, datum TEXT, "
+                  "datum_do TEXT, iznos_prometa INTEGER)")
+        for p_ in podnosioci:
+            c.execute("INSERT INTO podnosioc (naziv,pib_jmbg,email,telefon,jmbg,aktivan) VALUES (?,?,?,?,?,?)", p_)
+        for o in ljudi:
+            c.execute("INSERT INTO ljudi (godina,vrsta_prometa,vrsta_identifikatora,identifikator,ime_naziv,"
+                      "opstina,adresa,email_osobe,telefon,broj_gazdinstva,naziv_gazdinstva,datum,datum_do,"
+                      "iznos_prometa) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", o)
+        c.commit()
+        c.close()
+        return p
+
+    def test_prenos_starih_baza(self):
+        st = ("Stari", "111111111", "s@s.rs", "011222333", JMBG, 1)
+        red = lambda g: (g, "1", "1", JMBG, "Ana", "NS", "A", None, "060111222", None, None,
+                         "%s-01-01" % g, "%s-01-01" % g, 10)
+        p25 = self._stara_baza("2025", [st, ("Neaktivan", "", "", "", "", 0)], [red("2025")] * 2)
+        p24 = self._stara_baza("2024", [st], [red("2024")])
+        r = uvezi_staru_bazu(self.db, p25)
+        self.assertEqual(r["unosa"], 2)
+        uvezi_staru_bazu(self.db, p24)
+        self.assertTrue(uvezi_staru_bazu(self.db, p25).get("vec_uvezen"))  # ne duplira
+        stari = [p for p in self.db.ucitaj_sve_podnosioce() if p["naziv"] == "Stari"]
+        self.assertEqual(len(stari), 1)  # isti podnosilac iz dve godine = jedan
+        self.assertEqual(self.db.godine_podnosioca(stari[0]["id"]), ["2025", "2024"])
+        self.db.postavi_kontekst(stari[0]["id"], "2025")
+        self.assertEqual(self.db.broj_unosa(), 2)
+        for o in self.db.ucitaj_ljude():
+            self.assertNotIn(None, [o[k] for k in dbmod.POLJA_UNOSA])
+
+
+class TestGui(unittest.TestCase):
+    """Pokreće pravi prozor i radi kroz formu (bez iskačućih prozora)."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.env = mock.patch.dict(os.environ, {"OPPS_PODACI": os.path.join(self.tmp, "podaci")})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_unos_kroz_formu_i_xml(self):
+        import tkinter
+        try:
+            tkinter.Tk().destroy()
+        except tkinter.TclError:
+            self.skipTest("nema ekrana")
+        from controller import Controller
+        from view.main_window import MainWindow
+        import controller as ctrl
+        from view import main_window as mw
+
+        db = Database()
+        pid = db.dodaj_podnosioca(PODNOSILAC, "2026")
+        view = MainWindow()
+        c = Controller(db, view)
+        view.controller = c
+        view.db = db
+        greske = []
+        with mock.patch.object(ctrl.messagebox, "showinfo"), \
+                mock.patch.object(ctrl.messagebox, "askyesno", return_value=False), \
+                mock.patch.object(mw.messagebox, "showerror", side_effect=lambda *a, **k: greske.append(a)), \
+                mock.patch.object(ctrl.messagebox, "showerror", side_effect=lambda *a, **k: greske.append(a)):
+            c.pokreni()
+            self.assertEqual((db.podnosilac_id, db.godina), (pid, "2026"))
+            self.assertEqual(view.godina_var.get(), "2026")
+
+            win = view.forma_osobe()
+            entries = c.view._poslednja_forma
+            entries["identifikator"].insert(0, JMBG)
+            for k, v in dict(ime_naziv="Petar", opstina="Niš", adresa="Ulica 2", telefon="0601234567",
+                             iznos_prometa="500").items():
+                entries[k].delete(0, "end")
+                entries[k].insert(0, v)
+            for k in ("datum_unos", "datum_do"):
+                entries[k].delete(0, "end")
+                entries[k].insert(0, "10/03/2026")
+            self.assertEqual(c.sacuvaj_osobu(entries, None, win), "snimljeno")
+            self.assertEqual(db.broj_unosa(), 1)
+
+            # nemoguć datum se odbija
+            entries["datum_unos"].delete(0, "end")
+            entries["datum_unos"].insert(0, "31/02/2026")
+            self.assertEqual(c.sacuvaj_osobu(entries, None, win), "greska")
+            win.destroy()
+
+            izlaz = os.path.join(self.tmp, "prijava.xml")
+            with mock.patch.object(ctrl.filedialog, "asksaveasfilename", return_value=izlaz):
+                c.generisi()
+            self.assertTrue(SEMA.validate(etree.parse(izlaz)), SEMA.error_log)
+            self.assertEqual(len(greske), 1)  # samo poruka za nemoguć datum
+        view.destroy()
+        db.zatvori()
+
+
+if __name__ == "__main__":
+    unittest.main()

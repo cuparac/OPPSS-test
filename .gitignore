@@ -1,0 +1,25 @@
+# Podaci korisnika — NIKAD na GitHub (baza, backup, log, prijave)
+podaci/
+prijave/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.log
+
+# Python
+__pycache__/
+*.pyc
+.venv*/
+venv*/
+
+# PyInstaller (NAPRAVI_EXE.bat)
+build/
+dist/
+gotovo/
+*.spec
+
+# Ostalo
+*.zip
+.DS_Store
+Thumbs.db

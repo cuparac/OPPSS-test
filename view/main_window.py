@@ -9,15 +9,16 @@ from __future__ import annotations
 
 import datetime
 import logging
-import os
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog
+from tkinter import ttk, messagebox
 from typing import Any, Dict, Optional
 
-from model import (Database, validan_jmbg, validan_ebs)
+import traceback
+
+from model import (DUZINA_IDENTIFIKATORA, VRSTE_IDENTIFIKATORA, VRSTE_PROMETA,
+                   datum_za_prikaz, proveri_podnosioca, validan_ebs, validan_jmbg, validan_pib)
 from view.widgets import DatumEntry, Kalendar, vezi_samo_cifre_telefon
-from view.dialogs import (ProzorFiltera, ProzorPodnosioca, ProzorPretrage,
-                          ProzorStatistike, ProzorDuplikata)
+from view.dialogs import ProzorDuplikata
 
 logger = logging.getLogger(__name__)
 
@@ -34,12 +35,14 @@ class MainWindow(tk.Tk):
     def __init__(self) -> None:
         """Inicijalizuje glavnu aplikaciju (samo GUI)."""
         super().__init__()
-        self.title("OPPSS Generator v16 GUI STANDALONE - ePorezi prijava")
-        self.geometry("1000x700")
+        self.title("OPPS Generator v17 - ePorezi prijava")
+        self.geometry("1100x720")
 
-        self._godina = str(datetime.date.today().year)
-        self.godina_var = tk.StringVar(value=self._godina)
-        self.db = Database(self._godina)
+        # Baza dolazi iz Controller-a (set_controller)
+        self.db: Any = None
+        # Aktivni filter tabele (funkcija red -> bool) ili None
+        self.filter: Any = None
+        self._podnosioci_lista: list = []
 
         # Controller se postavlja nakon kreiranja view-a
         self.controller: Optional[Any] = None
@@ -55,6 +58,10 @@ class MainWindow(tk.Tk):
         self.bind("<Control-f>", lambda e: self.pretraga())
         self.bind("<Control-z>", lambda e: self.undo())
         self.bind("<Control-y>", lambda e: self.redo())
+        # macOS: uobičajene prečice su Cmd+Z / Cmd+Shift+Z
+        self.bind("<Command-z>", lambda e: self.undo())
+        self.bind("<Command-Z>", lambda e: self.redo())
+        self.bind("<Command-y>", lambda e: self.redo())
         self.bind("<F1>", lambda e: self.prikazi_about())
 
         # Meni
@@ -65,12 +72,14 @@ class MainWindow(tk.Tk):
         meni.add_cascade(label="Datoteka", menu=datoteka_meni)
         datoteka_meni.add_command(label="Podaci o podnosiocu (Ctrl+P)", command=self.otvori_podnosioca)
         datoteka_meni.add_separator()
-        datoteka_meni.add_command(label="Export CSV", command=self.export_csv)
-        datoteka_meni.add_command(label="Import CSV", command=self.import_csv)
+        datoteka_meni.add_command(label="Napravi XML prijavu (Ctrl+G)", command=self.generisi)
+        datoteka_meni.add_command(label="Uvezi XML prijavu...", command=self.import_xml)
+        datoteka_meni.add_separator()
+        datoteka_meni.add_command(label="Izvoz CSV", command=self.export_csv)
+        datoteka_meni.add_command(label="Uvoz CSV...", command=self.import_csv)
         datoteka_meni.add_separator()
         datoteka_meni.add_command(label="Izveštaj (HTML)", command=self.export_html)
         datoteka_meni.add_command(label="PDF izveštaj", command=self.export_pdf)
-        datoteka_meni.add_command(label="XML izveštaj", command=self.export_xml)
         datoteka_meni.add_separator()
         datoteka_meni.add_command(label="Backup baze", command=self.backup_baze)
         datoteka_meni.add_separator()
@@ -83,6 +92,12 @@ class MainWindow(tk.Tk):
         unos_meni.add_command(label="Obriši (Ctrl+D)", command=self.obrisi_osobu)
         unos_meni.add_separator()
         unos_meni.add_command(label="Obriši SVE", command=self.obrisi_sve)
+        unos_meni.add_separator()
+        unos_meni.add_command(label="Poništi (Ctrl+Z)", command=self.undo)
+        unos_meni.add_command(label="Ponovi (Ctrl+Y)", command=self.redo)
+        unos_meni.add_separator()
+        unos_meni.add_command(label="Nova godina...", command=self.nova_godina)
+        unos_meni.add_command(label="Ukloni praznu godinu", command=self.ukloni_godinu)
 
         alat_meni = tk.Menu(meni, tearoff=0)
         meni.add_cascade(label="Alat", menu=alat_meni)
@@ -90,7 +105,9 @@ class MainWindow(tk.Tk):
         alat_meni.add_command(label="Pretraga (Ctrl+F)", command=self.pretraga)
         alat_meni.add_command(label="Napredni filteri", command=self.otvori_filtere)
         alat_meni.add_command(label="Statistika", command=self.statistika)
-        alat_meni.add_command(label="Migracija JSON → SQLite", command=self.migracija)
+        alat_meni.add_separator()
+        alat_meni.add_command(label="Prenesi staru bazu (baza_GGGG.db)...", command=self.prenesi_staru_bazu)
+        alat_meni.add_command(label="Otvori folder sa podacima", command=self.otvori_folder_podataka)
 
         pomoc_meni = tk.Menu(meni, tearoff=0)
         meni.add_cascade(label="Pomoć", menu=pomoc_meni)
@@ -101,33 +118,34 @@ class MainWindow(tk.Tk):
         alat_meni.add_separator()
         self.theme_menu_item = alat_meni.add_command(label="🌙 Dark theme", command=self.promeni_temu)
 
-        # Drag & drop (Windows)
-        try:
-            import windnd
-            self.drop_target_register(tk.DND_FILES)
-            self.dnd_bind('<<Drop>>', self.on_drop)
-        except ImportError:
-            pass
-
-        # Glavni prozor
-        traka = ttk.Frame(self, padding=10)
+        # Izbor podnosioca i godine
+        traka = ttk.Frame(self, padding=(10, 10, 10, 0))
         traka.pack(fill="x")
-        ttk.Label(traka, text="Godina podnosenja:", font=("Segoe UI", 11, "bold")).pack(side="left")
-        self.godina_var = tk.StringVar(value=self.godina)
-        combo = ttk.Combobox(traka, textvariable=self.godina_var, state="readonly", width=8,
-                             values=[str(y) for y in range(2023, 2036)])
-        combo.pack(side="left", padx=10)
-        combo.bind("<<ComboboxSelected>>", lambda e: self.promeni_godinu())
+        ttk.Label(traka, text="Podnosilac:", font=("Segoe UI", 11, "bold")).pack(side="left")
+        self.podnosilac_var = tk.StringVar()
+        self.podnosilac_combo = ttk.Combobox(traka, textvariable=self.podnosilac_var,
+                                             state="readonly", width=34)
+        self.podnosilac_combo.pack(side="left", padx=(6, 18))
+        self.podnosilac_combo.bind("<<ComboboxSelected>>", lambda e: self._izabran_podnosilac())
+        ttk.Label(traka, text="Godina:", font=("Segoe UI", 11, "bold")).pack(side="left")
+        self.godina_var = tk.StringVar()
+        self.godina_combo = ttk.Combobox(traka, textvariable=self.godina_var, state="readonly", width=8)
+        self.godina_combo.pack(side="left", padx=6)
+        self.godina_combo.bind("<<ComboboxSelected>>", lambda e: self._izabrana_godina())
+        ttk.Button(traka, text="+ Nova godina", command=self.nova_godina).pack(side="left", padx=4)
+        ttk.Button(traka, text="Podnosioci...", command=self.otvori_podnosioca).pack(side="right")
 
-        gore = ttk.LabelFrame(self, text=" Prijava ", padding=10)
+        gore = ttk.LabelFrame(self, text=" Prijava ", padding=8)
         gore.pack(fill="x", padx=10, pady=5)
         self.info_podnosioc = ttk.Label(gore, font=("Segoe UI", 10))
         self.info_podnosioc.pack(side="left")
-        ttk.Button(gore, text="Podaci podnosioca...", command=self.otvori_podnosioca).pack(side="right", padx=5)
+        self.filter_label = ttk.Label(gore, text="", foreground="#b35c00", font=("Segoe UI", 9, "bold"))
+        self.filter_label.pack(side="right")
 
         # Notebook sa tabovima
+        # Notebook se pakuje tek POSLE donjih traka (vidi kraj __init__), da
+        # tabela/grafikoni ne bi izgurali dugmad van prozora.
         notebook = ttk.Notebook(self)
-        notebook.pack(fill="both", expand=True, padx=10, pady=5)
 
         # Tab 1: Svi unosi
         tab_svi = ttk.Frame(notebook)
@@ -136,8 +154,8 @@ class MainWindow(tk.Tk):
         naslovi = {"rb": "R.br", "tip": "Vrsta prometa", "identifikator": "JMBG/PIB/EBS",
                    "ime_naziv": "Ime / Naziv", "opstina": "Opština", "adresa": "Adresa",
                    "telefon": "Telefon", "datum": "Datum (od/do)", "iznos": "Iznos (RSD)"}
-        sirine = {"rb": 45, "tip": 165, "identifikator": 115, "ime_naziv": 170,
-                  "opstina": 120, "adresa": 140, "telefon": 105, "datum": 100, "iznos": 95}
+        sirine = {"rb": 45, "tip": 110, "identifikator": 115, "ime_naziv": 150,
+                  "opstina": 115, "adresa": 120, "telefon": 100, "datum": 170, "iznos": 90}
         self.tree = ttk.Treeview(tab_svi, columns=kolone, show="headings", height=12)
         for k in kolone:
             self.tree.heading(k, text=naslovi[k], command=lambda c=k: self.sort_by(c))
@@ -170,14 +188,14 @@ class MainWindow(tk.Tk):
 
         # Status label za sortiranje
         self.sort_status = ttk.Label(tab_svi, text="", font=("Segoe UI", 9), foreground="gray")
-        self.sort_status.pack(fill="x", padx=10, pady=(0, 5))
+        self.sort_status.pack(side="bottom", fill="x", padx=10, pady=(0, 5), before=self.tree)
 
         # Paginacija
         self.page_size = 100
         self.current_page = 0
         self.total_pages = 0
         self.paginacija_frame = ttk.Frame(tab_svi)
-        self.paginacija_frame.pack(fill="x", padx=10, pady=(0, 5))
+        self.paginacija_frame.pack(side="bottom", fill="x", padx=10, pady=(0, 5), before=self.sort_status)
         ttk.Button(self.paginacija_frame, text="<< Prva", command=self.prva_strana).pack(side="left", padx=2)
         ttk.Button(self.paginacija_frame, text="< Prethodna", command=self.prethodna_strana).pack(side="left", padx=2)
         self.page_label = ttk.Label(self.paginacija_frame, text="Strana 1/1", font=("Segoe UI", 9))
@@ -230,28 +248,35 @@ class MainWindow(tk.Tk):
         self.grafikoni_frame = ttk.Frame(tab_grafikoni)
         self.grafikoni_frame.pack(fill="both", expand=True)
 
-        # Dugmad
+        # Status bar (najdonji red)
+        status_bar = ttk.Frame(self)
+        status_bar.pack(fill="x", side="bottom")
+        self.status_label = ttk.Label(status_bar, text="Ctrl+N = Novi | Ctrl+D = Obriši | Ctrl+F = Pretraga | "
+                                      "Ctrl+G = XML | Ctrl+P = Podnosioci | Ctrl+Z/Y = Poništi/Ponovi | Dvoklik = Izmeni",
+                                      font=("Segoe UI", 8), foreground="gray")
+        self.status_label.pack(side="left", padx=10)
+
+        # Dugmad: dva reda, da sve stane i u užem prozoru
+        btns2 = ttk.Frame(self)
+        btns2.pack(fill="x", side="bottom", padx=10, pady=(0, 5))
+        ttk.Button(btns2, text="Pretraga", command=self.pretraga).pack(side="left", padx=3)
+        ttk.Button(btns2, text="Statistika", command=self.statistika).pack(side="left", padx=3)
+        ttk.Button(btns2, text="Izvoz CSV", command=self.export_csv).pack(side="left", padx=3)
+        ttk.Button(btns2, text="Izveštaj", command=self.export_html).pack(side="left", padx=3)
+        ttk.Button(btns2, text="Backup", command=self.backup_baze).pack(side="left", padx=3)
+
         btns = ttk.Frame(self)
-        btns.pack(fill="x", padx=10, pady=5)
+        btns.pack(fill="x", side="bottom", padx=10, pady=5)
         ttk.Button(btns, text="+ Dodaj unos", command=self.dodaj_osobu).pack(side="left", padx=3)
         self.btn_izmeni = ttk.Button(btns, text="Izmeni", command=self.izmeni_osobu)
         self.btn_izmeni.pack(side="left", padx=3)
         ttk.Button(btns, text="Obriši", command=self.obrisi_osobu).pack(side="left", padx=3)
         ttk.Button(btns, text="Obriši SVE", command=self.obrisi_sve).pack(side="left", padx=3)
+        ttk.Button(btns, text="NAPRAVI XML PRIJAVU", command=self.generisi).pack(side="right", padx=3)
         self.ukupno_label = ttk.Label(btns, font=("Segoe UI", 11, "bold"))
-        self.ukupno_label.pack(side="left", padx=30)
-        ttk.Button(btns, text="Pretraga", command=self.pretraga).pack(side="left", padx=3)
-        ttk.Button(btns, text="Statistika", command=self.statistika).pack(side="left", padx=3)
-        ttk.Button(btns, text="Export CSV", command=self.export_csv).pack(side="left", padx=3)
-        ttk.Button(btns, text="Backup", command=self.backup_baze).pack(side="left", padx=3)
-        ttk.Button(btns, text="Izveštaj", command=self.export_html).pack(side="left", padx=3)
-        ttk.Button(btns, text="GENERISI XML", command=self.generisi).pack(side="right", padx=3)
+        self.ukupno_label.pack(side="right", padx=20)
 
-        # Status bar
-        status_bar = ttk.Frame(self)
-        status_bar.pack(fill="x", side="bottom")
-        ttk.Label(status_bar, text="F1 = Pomoć | Ctrl+N = Novi | Ctrl+D = Obriši | Ctrl+F = Pretraga | Ctrl+G = XML | Ctrl+P = Podnosioc | Dvoklik = Izmeni | Desni klik = Meni",
-                  font=("Segoe UI", 8), foreground="gray").pack(side="left", padx=10)
+        notebook.pack(fill="both", expand=True, padx=10, pady=5)
 
         # Ako je controller već postavljen, osveži prikaz
         if self.controller is not None:
@@ -268,8 +293,18 @@ class MainWindow(tk.Tk):
         """
         self.controller = controller
         self.db = controller.db
-        self.osvezi_sve()
-        self.proveri_migraciju()
+        self.after(50, controller.pokreni)
+
+    def report_callback_exception(self, exc: Any, val: Any, tb: Any) -> None:
+        """Svaka neočekivana greška se upisuje u log i PRIKAZUJE korisniku.
+
+        Ranije su se ovakve greške samo ispisivale u konzolu, pa je u .exe
+        verziji izgledalo kao da dugme ne radi.
+        """
+        logger.error("Neočekivana greška:\n%s", "".join(traceback.format_exception(exc, val, tb)))
+        messagebox.showerror("Neočekivana greška",
+                             "Došlo je do greške:\n\n%s\n\nDetalji su upisani u log "
+                             "(Alat → Otvori folder sa podacima)." % val, parent=self)
 
     def _ctrl(self) -> Any:
         """Vraća Controller ili None ako još nije postavljen.
@@ -328,7 +363,7 @@ class MainWindow(tk.Tk):
             self.controller.otvori_filtere()
 
     def filtriraj_tabelu(self, vrsta: Optional[str] = None, opstina: Optional[str] = None,
-                         min_iznos: str = "0", max_iznos: str = "999999999",
+                         min_iznos: str = "0", max_iznos: str = "",
                          datum_filter: Optional[str] = None) -> None:
         """Delegira filtriranje tabele Controller-u."""
         if self.controller:
@@ -384,30 +419,40 @@ class MainWindow(tk.Tk):
         if self.controller:
             self.controller.redo()
 
-    def promeni_godinu(self) -> None:
-        """Delegira promenu godine Controller-u."""
-        if self.controller:
-            self.controller.promeni_godinu()
+    def _izabran_podnosilac(self) -> None:
+        i = self.podnosilac_combo.current()
+        if self.controller and 0 <= i < len(self._podnosioci_lista):
+            self.controller.izaberi_podnosioca(self._podnosioci_lista[i]["id"])
 
-    def migracija(self) -> None:
-        """Delegira migraciju Controller-u."""
-        if self.controller:
-            self.controller.migracija()
+    def _izabrana_godina(self) -> None:
+        if self.controller and self.godina_var.get():
+            self.controller.izaberi_godinu(self.godina_var.get())
 
-    def proveri_migraciju(self) -> None:
-        """Delegira proveru migracije Controller-u."""
+    def nova_godina(self) -> None:
         if self.controller:
-            self.controller.proveri_migraciju()
+            self.controller.nova_godina()
+
+    def ukloni_godinu(self) -> None:
+        if self.controller:
+            self.controller.ukloni_godinu()
+
+    def import_xml(self) -> None:
+        if self.controller:
+            self.controller.import_xml()
+
+    def prenesi_staru_bazu(self) -> None:
+        if self.controller:
+            self.controller.prenesi_staru_bazu()
+
+    def otvori_folder_podataka(self) -> None:
+        if self.controller:
+            self.controller.otvori_folder_podataka()
 
     def prikazi_about(self) -> None:
         """Delegira prikaz 'O aplikaciji' Controller-u."""
         if self.controller:
             self.controller.prikazi_about()
 
-    def on_drop(self, event: tk.Event) -> None:
-        """Delegira drag & drop obradu Controller-u."""
-        if self.controller:
-            self.controller.on_drop(event)
 
     # ------------------------------------------------------------------
     # GUI: tabele, tabovi, grafikoni, info
@@ -534,64 +579,98 @@ class MainWindow(tk.Tk):
             self.clipboard_append(identifikator)
             messagebox.showinfo("Kopirano", f"Identifikator '{identifikator}' je kopiran u clipboard.")
 
-    def osvezi_info(self) -> None:
-        """Osvežava informacije o podnosiocu u glavnom prozoru."""
-        p = self.db.ucitaj_podnosioca() or {}
-        if p.get("pib_jmbg"):
-            naziv = p.get('naziv', '')
-            self.info_podnosioc.config(text="Podnosioc: %s (%s)   |   Godina: %s" % (naziv, p['pib_jmbg'], self.godina))
+    def status(self, tekst: str) -> None:
+        """Kratka poruka u statusnoj traci (umesto iskačućeg prozora)."""
+        self.status_label.config(text=tekst, foreground="#0a6b0a")
+
+    def osvezi_izbor(self) -> None:
+        """Puni padajuće liste podnosilaca i godina prema izboru u bazi."""
+        self._podnosioci_lista = self.db.ucitaj_sve_podnosioce()
+        self.podnosilac_combo["values"] = ["%s  (%s)" % (p["naziv"], p["pib_jmbg"] or "bez PIB-a")
+                                           for p in self._podnosioci_lista]
+        idx = next((i for i, p in enumerate(self._podnosioci_lista) if p["id"] == self.db.podnosilac_id), -1)
+        if idx >= 0:
+            self.podnosilac_combo.current(idx)
         else:
-            self.info_podnosioc.config(text="[!] Podaci o podnosiocu NISU uneseni za %s. godinu!" % self.godina)
+            self.podnosilac_var.set("")
+        godine = self.db.godine_podnosioca(self.db.podnosilac_id) if self.db.podnosilac_id else []
+        self.godina_combo["values"] = godine
+        self.godina_var.set(self.db.godina or "")
+
+    def osvezi_info(self) -> None:
+        """Info o izabranom podnosiocu i upozorenje ako podaci nisu potpuni."""
+        p = self.db.ucitaj_podnosioca() if self.db else None
+        if not p:
+            self.info_podnosioc.config(text="[!] Nije izabran podnosilac — kliknite „Podnosioci...“",
+                                       foreground="red")
+            return
+        if not self.db.godina:
+            self.info_podnosioc.config(text="[!] Podnosilac „%s“ nema nijednu godinu — kliknite „+ Nova godina“"
+                                       % p["naziv"], foreground="red")
+            return
+        greske, _ = proveri_podnosioca(p)
+        if greske:
+            self.info_podnosioc.config(text="[!] Podaci podnosioca nisu potpuni (%s) — XML se ne može napraviti"
+                                       % greske[0], foreground="red")
+        else:
+            self.info_podnosioc.config(text="%s  |  PIB/JMBG: %s  |  %s  |  Godina: %s"
+                                       % (p["naziv"], p["pib_jmbg"], p["email"], self.db.godina),
+                                       foreground="")
+
+    NASLOVI_KOLONA = {"rb": "R.br", "tip": "Vrsta prometa", "identifikator": "JMBG/PIB/EBS",
+                      "ime_naziv": "Ime / Naziv", "opstina": "Opština", "adresa": "Adresa",
+                      "telefon": "Telefon", "datum": "Datum (od - do)", "iznos": "Iznos (RSD)"}
+
+    def osvezi_naslove_kolona(self) -> None:
+        for k, tekst in self.NASLOVI_KOLONA.items():
+            if k == self.sort_column:
+                tekst += " ▼" if self.sort_reverse else " ▲"
+            self.tree.heading(k, text=tekst)
+        if self.sort_column:
+            self.sort_status.config(text="Sortirano po: %s (%s)" % (
+                self.NASLOVI_KOLONA[self.sort_column], "opadajuće" if self.sort_reverse else "rastuće"))
+        else:
+            self.sort_status.config(text="")
 
     def osvezi_tabelu(self) -> None:
-        """Osvežava tabelu sa unosima (sa paginacijom)."""
+        """Tabela: filter i sortiranje važe za SVE unose, pa tek onda strane.
+
+        Ranije se sortirala samo trenutna strana od 100 unosa. R.br je redni broj
+        unosa (isti kao RedniBroj u XML-u), bez obzira na sortiranje.
+        """
         self.tree.delete(*self.tree.get_children())
-        tipovi = {"1": "Poljoprivredni proizvodi/usluge", "2": "Sekundarne sirovine"}
+        svi = [(rb, o) for rb, o in enumerate(self.db.ucitaj_ljude(), start=1)] if self.db else []
+        redovi = [(rb, o) for rb, o in svi if self.filter is None or self.filter(o)]
 
-        # Ukupan broj unosa i stranica
-        ukupno_unosa = self.db.broj_unosa()
-        self.total_pages = max(1, (ukupno_unosa + self.page_size - 1) // self.page_size)
-        if self.current_page >= self.total_pages:
-            self.current_page = self.total_pages - 1
-        if self.current_page < 0:
-            self.current_page = 0
+        if self.sort_column and self.sort_column != "rb":
+            kljuc = {"tip": "vrsta_prometa", "identifikator": "identifikator", "ime_naziv": "ime_naziv",
+                     "opstina": "opstina", "adresa": "adresa", "telefon": "telefon",
+                     "datum": "datum", "iznos": "iznos_prometa"}[self.sort_column]
+            if kljuc == "iznos_prometa":
+                redovi.sort(key=lambda t: t[1][kljuc] or 0, reverse=self.sort_reverse)
+            else:
+                redovi.sort(key=lambda t: str(t[1][kljuc] or "").casefold(), reverse=self.sort_reverse)
+        elif self.sort_column == "rb" and self.sort_reverse:
+            redovi.reverse()
 
-        # Učitaj stranicu
-        offset = self.current_page * self.page_size
-        ljudi = self.db.ucitaj_ljude_stranicu(offset, self.page_size)
-
-        # Sortiranje
-        if self.sort_column:
-            col_map = {"rb": "id", "tip": "vrsta_prometa", "identifikator": "identifikator",
-                      "ime_naziv": "ime_naziv", "opstina": "opstina", "adresa": "adresa",
-                      "telefon": "telefon", "datum": "datum", "iznos": "iznos_prometa"}
-            sort_key = col_map.get(self.sort_column, "id")
-
-            def get_sort_value(o: Dict[str, Any]) -> Any:
-                val = o.get(sort_key, "")
-                if sort_key == "iznos_prometa":
-                    return int(val) if val else 0
-                if sort_key == "id":
-                    return int(val) if val else 0
-                return str(val).lower() if val else ""
-
-            ljudi.sort(key=get_sort_value, reverse=self.sort_reverse)
-
-        for i, o in enumerate(ljudi, offset + 1):
-            prikaz = ""
-            if o.get("datum"):
-                try:
-                    datum_od = datetime.datetime.strptime(o["datum"], "%Y-%m-%d").strftime("%d/%m/%Y")
-                    datum_do = datetime.datetime.strptime(o.get("datum_do", o["datum"]), "%Y-%m-%d").strftime("%d/%m/%Y")
-                    prikaz = datum_od + " - " + datum_do
-                except ValueError:
-                    prikaz = o["datum"]
-            self.tree.insert("", "end", iid=str(o['id']), values=(
-                i, tipovi.get(o["vrsta_prometa"], "?"), o["identifikator"],
+        self.total_pages = max(1, (len(redovi) + self.page_size - 1) // self.page_size)
+        self.current_page = min(max(self.current_page, 0), self.total_pages - 1)
+        pocetak = self.current_page * self.page_size
+        for rb, o in redovi[pocetak:pocetak + self.page_size]:
+            self.tree.insert("", "end", iid=str(o["id"]), values=(
+                rb, {"1": "Poljoprivreda", "2": "Sek. sirovine"}.get(o["vrsta_prometa"], "?"), o["identifikator"],
                 o["ime_naziv"], o["opstina"], o["adresa"], o["telefon"],
-                prikaz, format(o['iznos_prometa'], ",").replace(",", ".")))
-        ukupno = sum(o["iznos_prometa"] for o in ljudi)
-        self.ukupno_label.config(text="%d unosa | Ukupno: %s RSD" % (ukupno_unosa, format(ukupno, ",").replace(",", ".")))
+                "%s - %s" % (datum_za_prikaz(o["datum"]), datum_za_prikaz(o["datum_do"])),
+                format(o["iznos_prometa"], ",").replace(",", ".")))
+
+        fmt = lambda n: format(n, ",").replace(",", ".")
+        ukupno = sum(o["iznos_prometa"] for _, o in redovi)
+        if self.filter is not None:
+            self.ukupno_label.config(text="Filter: %d od %d unosa | Ukupno: %s RSD" % (len(redovi), len(svi), fmt(ukupno)))
+            self.filter_label.config(text="FILTER JE UKLJUČEN (Alat → Napredni filteri → Očisti)")
+        else:
+            self.ukupno_label.config(text="%d unosa | Ukupno: %s RSD" % (len(svi), fmt(ukupno)))
+            self.filter_label.config(text="")
         self.page_label.config(text="Strana %d/%d" % (self.current_page + 1, self.total_pages))
 
     def prva_strana(self) -> None:
@@ -701,7 +780,7 @@ class MainWindow(tk.Tk):
             return
 
         # Kreiraj figure
-        fig = Figure(figsize=(10, 8), dpi=100)
+        fig = Figure(figsize=(8, 5), dpi=100)
 
         # Grafikon 1: Bar chart po opštini (iznos)
         if po_opstini:
@@ -806,22 +885,8 @@ class MainWindow(tk.Tk):
 
     @property
     def godina(self) -> str:
-        """Vraća trenutnu godinu.
-
-        Returns:
-            Trenutna godina kao string.
-        """
-        return self._godina
-
-    @godina.setter
-    def godina(self, value: str) -> None:
-        """Postavlja trenutnu godinu.
-
-        Args:
-            value: Nova godina kao string.
-        """
-        self._godina = value
-        self.godina_var.set(value)
+        """Izabrana godina (iz baze/Controller-a)."""
+        return (self.db.godina or "") if self.db else ""
 
     # ------------------------------------------------------------------
     # Forma za unos/izmenu osobe (GUI + delegacija validacije/snimanja)
@@ -846,6 +911,7 @@ class MainWindow(tk.Tk):
         vrste_pr = {"Poljoprivredni proizvodi/usluge": "1", "Sekundarne sirovine": "2"}
         vrste_id = {"JMBG": "1", "PIB": "0", "EBS": "5"}
         entries: Dict[str, Any] = {}
+        self._poslednja_forma = entries  # za testove
         redovi = [
             ("vrsta_tip", "VRSTA PROMETA:", list(vrste_pr.keys())),
             ("id_tip", "Identifikator:", list(vrste_id.keys())),
@@ -853,10 +919,10 @@ class MainWindow(tk.Tk):
             ("ime_naziv", "Ime i prezime / Naziv:", None),
             ("opstina", "Opstina:", None),
             ("adresa", "Adresa:", None),
-            ("email_osobe", "E-posta osobe:", None),
+            ("email_osobe", "E-pošta (nije obavezno):", None),
             ("telefon", "Broj telefona:", None),
-            ("broj_gazdinstva", "Broj poljoprivrednog gazdinstva:", None),
-            ("naziv_gazdinstva", "Naziv poljoprivrednog gazdinstva:", None),
+            ("broj_gazdinstva", "Broj gazdinstva (nije obavezno):", None),
+            ("naziv_gazdinstva", "Naziv gazdinstva (nije obavezno):", None),
             ("datum_unos", "Datum OD:", None),
             ("datum_do", "Datum DO:", None),
             ("iznos_prometa", "Iznos prometa (RSD, ceo broj):", None),
@@ -882,20 +948,20 @@ class MainWindow(tk.Tk):
         # zadržavaju samo cifre (vidi model.telefon_cifre).
         vezi_samo_cifre_telefon(entries["telefon"])
 
-        entries["datum_unos"].insert(0, datetime.date.today().strftime("%d/%m/%Y"))
-        entries["datum_do"].insert(0, datetime.date.today().strftime("%d/%m/%Y"))
+        # Podrazumevani datum: danas, ali samo ako se radi u tekućoj godini
+        # (inače bi se lako snimio datum van izabrane godine).
+        def podrazumevani_datum() -> str:
+            danas = datetime.date.today()
+            return danas.strftime("%d/%m/%Y") if str(danas.year) == self.godina else ""
+
+        entries["datum_unos"].insert(0, podrazumevani_datum())
+        entries["datum_do"].insert(0, podrazumevani_datum())
 
         napomena_id = ttk.Label(okvir, text="", foreground="gray", font=("Segoe UI", 9))
-        napomena_id.grid(row=2, column=2, sticky="w", padx=(5, 0))
+        napomena_id.grid(row=2, column=2, columnspan=2, sticky="w", padx=(5, 0))
 
         def limit_za_tip() -> int:
-            tip = entries["id_tip"].get()
-            if tip == "JMBG":
-                return 13
-            elif tip == "EBS":
-                return 9
-            else:
-                return 9
+            return DUZINA_IDENTIFIKATORA.get(vrste_id.get(entries["id_tip"].get(), "1"), 13)
 
         def proveri_identifikator() -> None:
             try:
@@ -915,8 +981,10 @@ class MainWindow(tk.Tk):
                         napomena_id.config(text="[OK] ispravan EBS", foreground="green")
                     else:
                         napomena_id.config(text="[X] NEISPRAVAN EBS!", foreground="red")
+                elif validan_pib(v):
+                    napomena_id.config(text="[OK] ispravan PIB", foreground="green")
                 else:
-                    napomena_id.config(text="[OK] 9 cifara (PIB)", foreground="green")
+                    napomena_id.config(text="[X] NEISPRAVAN PIB!", foreground="red")
             except Exception as e:
                 napomena_id.config(text="GRESKA: " + str(e), foreground="red")
 
@@ -926,8 +994,12 @@ class MainWindow(tk.Tk):
                 entries["identifikator"].delete(lim, "end")
             proveri_identifikator()
 
-        info_dupli = ttk.Label(okvir, text="", foreground="blue", font=("Segoe UI", 9))
-        info_dupli.grid(row=3, column=2, sticky="w", padx=(5, 0))
+        info_dupli = ttk.Label(okvir, text="", foreground="blue", font=("Segoe UI", 9), wraplength=260)
+        info_dupli.grid(row=3, column=2, columnspan=2, sticky="w", padx=(5, 0))
+
+        # Broj za koji su podaci već prepisani — da se ne prepisuju ponovo
+        # (i ne pregaze ručne izmene) na svaki sledeći taster.
+        prepisano_za = {"broj": None}
 
         def na_kucanje(ev: Optional[tk.Event] = None) -> None:
             try:
@@ -942,7 +1014,11 @@ class MainWindow(tk.Tk):
                 proveri_identifikator()
 
                 broj = entries["identifikator"].get().strip()
+                if len(broj) == lim and broj == prepisano_za["broj"]:
+                    return
+                prepisano_za["broj"] = None
                 if len(broj) == lim:
+                    prepisano_za["broj"] = broj
                     nadjen = self.db.pronadji_po_identifikatoru(broj)
                     if nadjen:
                         # Popuni podatke iz prethodnog unosa istog JMBG/PIB/EBS —
@@ -960,6 +1036,9 @@ class MainWindow(tk.Tk):
                 info_dupli.config(text="GRESKA: " + str(e), foreground="red")
 
         entries["identifikator"].bind("<KeyRelease>", na_kucanje)
+        # Nalepljen broj (Cmd/Ctrl+V, desni klik) ne daje KeyRelease za svaku cifru
+        entries["identifikator"].bind("<<Paste>>", lambda e: win.after_idle(na_kucanje))
+        entries["identifikator"].bind("<FocusOut>", lambda e: na_kucanje())
         entries["id_tip"].bind("<<ComboboxSelected>>", lambda e: azuriraj_limit())
         proveri_identifikator()
 
@@ -975,8 +1054,8 @@ class MainWindow(tk.Tk):
             Kalendar(entries["datum_do"], win.winfo_rootx() + 350, win.winfo_rooty() + 300)
         btn_kal_do.configure(command=otvori_kalendar_do)
 
-        ttk.Label(okvir, text="(kucajte samo cifre - kose crte se dodaju same: 01012026)",
-                  foreground="gray").grid(row=len(redovi), column=1, sticky="w", padx=10)
+        ttk.Label(okvir, text="kucajte samo cifre, npr. 01052025",
+                  foreground="gray").grid(row=10, column=3, sticky="w", padx=(5, 0))
 
         if podrazumevano:
             mapa = {"vrsta_tip": next((k for k, v in vrste_pr.items()
@@ -1028,7 +1107,7 @@ class MainWindow(tk.Tk):
             for key, w in entries.items():
                 if key in ("datum_unos", "datum_do"):
                     w.delete(0, "end")
-                    w.insert(0, datetime.date.today().strftime("%d/%m/%Y"))
+                    w.insert(0, podrazumevani_datum())
                 elif not hasattr(w, "set"):
                     w.delete(0, "end")
             info_dupli.config(text="")

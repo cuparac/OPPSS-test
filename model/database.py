@@ -1,687 +1,631 @@
-"""Database modul za OPPSS Generator.
+"""Baza podataka za OPPSS Generator v17.
 
-Sadrži Database klasu za SQLite operacije i funkciju za migraciju JSON → SQLite.
+Jedna SQLite baza (``podaci/opps.db``) umesto posebnog fajla za svaku godinu:
+
+- ``podnosilac``          — podnosioci prijave
+- ``podnosilac_godina``   — koje godine ima svaki podnosilac (godina može biti i prazna)
+- ``unosi``               — prometi, svaki vezan za podnosioca i godinu
+- ``meta``                — verzija šeme, poslednji izbor, uvezeni stari fajlovi
+
+``Database`` uvek radi u "kontekstu" izabranog podnosioca i godine
+(``postavi_kontekst``): sve metode za unose (učitavanje, pretraga, statistika,
+izveštaji) vide samo unose tog podnosioca u toj godini.
 """
 
 from __future__ import annotations
 
 import csv
 import datetime
-import json
+import glob
 import logging
 import os
-import shutil
 import sqlite3
-from typing import Any, Dict, List, Optional, Tuple
+from contextlib import contextmanager
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
-from .validacije import konvertuj_datum, telefon_cifre
+from .putanje import folder_backupa, putanja_baze
+from .validacije import datum_u_iso, proveri_unos, telefon_cifre
+
+logger = logging.getLogger(__name__)
+
+VERZIJA_SEME = 1
+BROJ_BACKUPA = 30
+
+# Polja unosa koja korisnik unosi (redosled = kolone u CSV-u)
+POLJA_UNOSA = ("vrsta_prometa", "vrsta_identifikatora", "identifikator", "ime_naziv",
+               "opstina", "adresa", "email_osobe", "telefon", "broj_gazdinstva",
+               "naziv_gazdinstva", "datum", "datum_do", "iznos_prometa")
+POLJA_PODNOSIOCA = ("naziv", "pib_jmbg", "email", "telefon", "jmbg")
 
 
-def _telefon_u_cifre(podaci: Dict[str, Any]) -> None:
-    """Uklanja sve osim cifara iz polja ``telefon`` u rečniku podataka.
+class GreskaUvoza(Exception):
+    """Uvoz nije izvršen; ``greske`` je lista poruka (po redovima)."""
 
-    Mesto gde se invarijanta brani: GUI forme odbijaju slova pri kucanju, ali
-    CSV import i CLI idu direktno u bazu, pa se telefon normalizuje i ovde.
+    def __init__(self, greske: List[str]) -> None:
+        super().__init__("\n".join(greske))
+        self.greske = greske
 
-    Args:
-        podaci: Rečnik sa podacima (menja se na mestu).
+
+def normalizuj_unos(podaci: Dict[str, Any]) -> Dict[str, Any]:
+    """Vraća očišćenu kopiju unosa: trim, telefon samo cifre, None -> ''.
+
+    Ranije je uvoz XML-a upisivao ``None`` za prazna polja, pa se u sledećem
+    XML-u pojavljivao tekst "None".
     """
-    if "telefon" in podaci and podaci["telefon"] is not None:
-        podaci["telefon"] = telefon_cifre(str(podaci["telefon"]))
+    r: Dict[str, Any] = {}
+    for k in POLJA_UNOSA:
+        v = podaci.get(k)
+        r[k] = "" if v is None else str(v).strip()
+    r["telefon"] = telefon_cifre(r["telefon"])
+    for k in ("datum", "datum_do"):
+        iso = datum_u_iso(r[k])
+        if iso:
+            r[k] = iso
+    try:
+        r["iznos_prometa"] = int(r["iznos_prometa"])
+    except ValueError:
+        pass
+    return r
 
 
 class Database:
-    """SQLite baza podataka za OPPSS Generator.
+    """SQLite baza (jedan fajl za sve podnosioce i godine)."""
 
-    Attributes:
-        godina: Godina kao string (npr. "2026")
-        db_file: Putanja do SQLite fajla
-        conn: SQLite konekcija
-    """
-
-    def __init__(self, godina: str) -> None:
-        """Inicijalizuje Database.
-
-        Args:
-            godina: Godina kao string (npr. "2026")
-        """
-        self.godina = godina
-        self._db_file = f"baza_{godina}.db"
-        self.conn = sqlite3.connect(self._db_file)
+    def __init__(self, putanja: Optional[str] = None, napravi_backup: bool = True) -> None:
+        self._db_file = putanja or putanja_baze()
+        nova = not os.path.exists(self._db_file)
+        # isolation_level=None: transakcije se vode ručno (BEGIN/COMMIT) u
+        # ``transakcija()``, pa grupne operacije prolaze cele ili nikako.
+        self.conn = sqlite3.connect(self._db_file, isolation_level=None)
         self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA foreign_keys = ON")
+        self.podnosilac_id: Optional[int] = None
+        self.godina: Optional[str] = None
+        if napravi_backup and not nova:
+            self.backup("pokretanje")
         self.kreiraj_tabele()
-        self._auto_backup()
 
     @property
     def db_file(self) -> str:
-        """Putanja do SQLite fajla."""
         return self._db_file
 
-    @db_file.setter
-    def db_file(self, putanja: str) -> None:
-        """Postavlja putanju do SQLite fajla i ponovo se povezuje.
-
-        Args:
-            putanja: Nova putanja do SQLite fajla
-        """
-        if hasattr(self, 'conn') and self.conn:
-            self.conn.close()
-        self._db_file = putanja
-        self.conn = sqlite3.connect(putanja)
-        self.conn.row_factory = sqlite3.Row
-
+    # ------------------------------------------------------------------
+    # Šema, transakcije, backup
+    # ------------------------------------------------------------------
     def kreiraj_tabele(self) -> None:
-        """Kreira tabele ako ne postoje. Vrši migraciju ako je potrebno."""
-        c = self.conn.cursor()
-
-        # Migracija stare tabele podnosioc (godina PK -> id PK)
-        c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='podnosioc'")
-        if c.fetchone():
-            c.execute("PRAGMA table_info(podnosioc)")
-            columns = [row[1] for row in c.fetchall()]
-            if 'godina' in columns and 'id' not in columns:
-                # Stara struktura - migriraj
-                c.execute("ALTER TABLE podnosioc RENAME TO podnosioc_stara")
-                c.execute('''CREATE TABLE podnosioc (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    naziv TEXT NOT NULL,
-                    pib_jmbg TEXT,
-                    email TEXT,
-                    telefon TEXT,
-                    jmbg TEXT,
-                    aktivan INTEGER DEFAULT 0
-                )''')
-                c.execute('''INSERT INTO podnosioc (naziv, pib_jmbg, email, telefon, jmbg, aktivan)
-                             SELECT 'Podnosilac ' || godina, pib_jmbg, email, telefon, jmbg, 1 FROM podnosioc_stara''')
-                c.execute("DROP TABLE podnosioc_stara")
-                logging.info("Migracija tabele podnosioc: dodat id PK, naziv, aktivan")
-        else:
-            c.execute('''CREATE TABLE IF NOT EXISTS podnosioc (
+        with self.transakcija() as c:
+            c.execute("""CREATE TABLE IF NOT EXISTS meta (
+                kljuc TEXT PRIMARY KEY, vrednost TEXT)""")
+            c.execute("""CREATE TABLE IF NOT EXISTS podnosilac (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 naziv TEXT NOT NULL,
-                pib_jmbg TEXT,
-                email TEXT,
-                telefon TEXT,
-                jmbg TEXT,
-                aktivan INTEGER DEFAULT 0
-            )''')
-
-        c.execute('''CREATE TABLE IF NOT EXISTS ljudi (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            godina TEXT,
-            vrsta_prometa TEXT,
-            vrsta_identifikatora TEXT,
-            identifikator TEXT,
-            ime_naziv TEXT,
-            opstina TEXT,
-            adresa TEXT,
-            email_osobe TEXT,
-            telefon TEXT,
-            broj_gazdinstva TEXT,
-            naziv_gazdinstva TEXT,
-            datum TEXT,
-            datum_do TEXT,
-            iznos_prometa INTEGER
-        )''')
-
-        # Migracija: ranije je postojalo UNIQUE ograničenje na
-        # (identifikator, datum, godina), zbog koga nisu mogla da postoje dva
-        # ista unosa. Opcija "Dodaj kao novi" u prozoru za duplikat to zahteva,
-        # pa se ograničenje uklanja prepisivanjem tabele.
-        c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='ljudi'")
-        red = c.fetchone()
-        if red and red[0] and "UNIQUE" in red[0].upper():
-            c.execute("ALTER TABLE ljudi RENAME TO ljudi_stara")
-            c.execute('''CREATE TABLE ljudi (
+                pib_jmbg TEXT NOT NULL DEFAULT '',
+                email TEXT NOT NULL DEFAULT '',
+                telefon TEXT NOT NULL DEFAULT '',
+                jmbg TEXT NOT NULL DEFAULT '')""")
+            c.execute("""CREATE TABLE IF NOT EXISTS podnosilac_godina (
+                podnosilac_id INTEGER NOT NULL REFERENCES podnosilac(id) ON DELETE CASCADE,
+                godina TEXT NOT NULL,
+                PRIMARY KEY (podnosilac_id, godina))""")
+            c.execute("""CREATE TABLE IF NOT EXISTS unosi (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                godina TEXT,
-                vrsta_prometa TEXT,
-                vrsta_identifikatora TEXT,
-                identifikator TEXT,
-                ime_naziv TEXT,
-                opstina TEXT,
-                adresa TEXT,
-                email_osobe TEXT,
-                telefon TEXT,
-                broj_gazdinstva TEXT,
-                naziv_gazdinstva TEXT,
-                datum TEXT,
-                datum_do TEXT,
-                iznos_prometa INTEGER
-            )''')
-            c.execute('''INSERT INTO ljudi (id, godina, vrsta_prometa, vrsta_identifikatora,
-                             identifikator, ime_naziv, opstina, adresa, email_osobe,
-                             telefon, broj_gazdinstva, naziv_gazdinstva, datum, datum_do,
-                             iznos_prometa)
-                         SELECT id, godina, vrsta_prometa, vrsta_identifikatora,
-                             identifikator, ime_naziv, opstina, adresa, email_osobe,
-                             telefon, broj_gazdinstva, naziv_gazdinstva, datum, datum_do,
-                             iznos_prometa
-                         FROM ljudi_stara''')
-            c.execute("DROP TABLE ljudi_stara")
-            logging.info("Migracija tabele ljudi: uklonjeno UNIQUE ograničenje "
-                         "(dozvoljeni isti identifikator i datum)")
+                podnosilac_id INTEGER NOT NULL,
+                godina TEXT NOT NULL,
+                vrsta_prometa TEXT NOT NULL,
+                vrsta_identifikatora TEXT NOT NULL,
+                identifikator TEXT NOT NULL,
+                ime_naziv TEXT NOT NULL,
+                opstina TEXT NOT NULL,
+                adresa TEXT NOT NULL,
+                email_osobe TEXT NOT NULL DEFAULT '',
+                telefon TEXT NOT NULL,
+                broj_gazdinstva TEXT NOT NULL DEFAULT '',
+                naziv_gazdinstva TEXT NOT NULL DEFAULT '',
+                datum TEXT NOT NULL,
+                datum_do TEXT NOT NULL,
+                iznos_prometa INTEGER NOT NULL,
+                kreirano TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+                izmenjeno TEXT,
+                FOREIGN KEY (podnosilac_id, godina)
+                    REFERENCES podnosilac_godina(podnosilac_id, godina) ON DELETE CASCADE)""")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_unosi_kontekst ON unosi(podnosilac_id, godina)")
+            c.execute("CREATE INDEX IF NOT EXISTS idx_unosi_identifikator ON unosi(identifikator)")
+            c.execute("INSERT OR IGNORE INTO meta VALUES ('verzija_seme', ?)", (str(VERZIJA_SEME),))
 
-        # Indeksi za bržu pretragu
-        c.execute('CREATE INDEX IF NOT EXISTS idx_ljudi_godina ON ljudi(godina)')
-        c.execute('CREATE INDEX IF NOT EXISTS idx_ljudi_identifikator ON ljudi(identifikator)')
-        c.execute('CREATE INDEX IF NOT EXISTS idx_ljudi_datum ON ljudi(datum)')
-        c.execute('CREATE INDEX IF NOT EXISTS idx_ljudi_opstina ON ljudi(opstina)')
-        c.execute('CREATE INDEX IF NOT EXISTS idx_ljudi_vrsta_prometa ON ljudi(vrsta_prometa)')
-        self.conn.commit()
-
-    def _auto_backup(self) -> None:
-        """Automatski backup baze pri pokretanju. Briše stari backup pre kreiranja novog."""
+    @contextmanager
+    def transakcija(self) -> Iterator[sqlite3.Cursor]:
+        """Sve unutar bloka se upisuje ili ništa (rollback na grešku)."""
+        c = self.conn.cursor()
         try:
-            if os.path.exists(self._db_file):
-                # Obriši sve stare backup fajlove za ovu godinu
-                import glob
-                stari_backup = glob.glob(f"backup_baza_{self.godina}_*.db")
-                for fajl in stari_backup:
-                    try:
-                        os.remove(fajl)
-                        logging.info("Obrisan stari backup: %s", fajl)
-                    except Exception as e:
-                        logging.warning("Nije moguće obrisati stari backup %s: %s", fajl, e)
+            c.execute("BEGIN")
+            yield c
+            c.execute("COMMIT")
+        except BaseException:
+            if self.conn.in_transaction:
+                c.execute("ROLLBACK")
+            raise
 
-                # Kreiraj novi backup
-                timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-                backup_file = f"backup_baza_{self.godina}_{timestamp}.db"
-                shutil.copy2(self._db_file, backup_file)
-                logging.info("Auto-backup baze: %s", backup_file)
-        except Exception as e:
-            logging.warning("Auto-backup nije uspeo: %s", e)
+    def backup(self, razlog: str = "rucno", folder: Optional[str] = None) -> Optional[str]:
+        """Pravi konzistentnu kopiju baze (SQLite backup API).
+
+        Automatski backup-ovi idu u ``podaci/backup`` i čuva se poslednjih
+        ``BROJ_BACKUPA`` (ranije se čuvao samo jedan, prepisivan pri svakom
+        pokretanju).
+        """
+        try:
+            cilj_folder = folder or folder_backupa()
+            vreme = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
+            cilj = os.path.join(cilj_folder, "opps_%s_%s.db" % (vreme, razlog))
+            n = 1
+            while os.path.exists(cilj):
+                n += 1
+                cilj = os.path.join(cilj_folder, "opps_%s_%s_%d.db" % (vreme, razlog, n))
+            dst = sqlite3.connect(cilj)
+            with dst:
+                self.conn.backup(dst)
+            dst.close()
+            if folder is None:
+                stari = sorted(glob.glob(os.path.join(cilj_folder, "opps_*.db")))
+                for f in stari[:-BROJ_BACKUPA]:
+                    try:
+                        os.remove(f)
+                    except OSError as e:
+                        logger.warning("Ne mogu da obrišem stari backup %s: %s", f, e)
+            logger.info("Backup baze: %s", cilj)
+            return cilj
+        except Exception as e:  # backup ne sme da sruši rad
+            logger.error("Backup nije uspeo: %s", e)
+            if folder is not None:
+                raise
+            return None
+
+    def meta(self, kljuc: str, podrazumevano: Optional[str] = None) -> Optional[str]:
+        red = self.conn.execute("SELECT vrednost FROM meta WHERE kljuc = ?", (kljuc,)).fetchone()
+        return red[0] if red else podrazumevano
+
+    def postavi_meta(self, kljuc: str, vrednost: str) -> None:
+        with self.transakcija() as c:
+            c.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (kljuc, vrednost))
+
+    def zatvori(self) -> None:
+        if self.conn:
+            self.conn.close()
+
+    # ------------------------------------------------------------------
+    # Kontekst (izabrani podnosilac i godina)
+    # ------------------------------------------------------------------
+    def postavi_kontekst(self, podnosilac_id: Optional[int], godina: Optional[str]) -> None:
+        self.podnosilac_id = podnosilac_id
+        self.godina = str(godina) if godina else None
+        if podnosilac_id is not None and godina:
+            self.postavi_meta("poslednji_izbor", "%s|%s" % (podnosilac_id, godina))
+
+    def poslednji_izbor(self) -> Tuple[Optional[int], Optional[str]]:
+        v = self.meta("poslednji_izbor")
+        if not v or "|" not in v:
+            return None, None
+        pid, god = v.split("|", 1)
+        try:
+            return int(pid), god
+        except ValueError:
+            return None, None
+
+    def ima_kontekst(self) -> bool:
+        return self.podnosilac_id is not None and bool(self.godina)
+
+    def _kontekst(self) -> Tuple[int, str]:
+        if not self.ima_kontekst():
+            raise RuntimeError("Nije izabran podnosilac i godina.")
+        return self.podnosilac_id, self.godina  # type: ignore[return-value]
+
+    # ------------------------------------------------------------------
+    # Podnosioci i godine
+    # ------------------------------------------------------------------
+    def ucitaj_sve_podnosioce(self) -> List[Dict[str, Any]]:
+        return [dict(r) for r in self.conn.execute("SELECT * FROM podnosilac ORDER BY naziv, id")]
 
     def ucitaj_podnosioca(self, id: Optional[int] = None) -> Optional[Dict[str, Any]]:
-        """Učitava podatke o podnosiocu.
+        """Podnosilac po id-ju; bez id-ja — trenutno izabrani."""
+        if id is None:
+            id = self.podnosilac_id
+        if id is None:
+            return None
+        r = self.conn.execute("SELECT * FROM podnosilac WHERE id = ?", (id,)).fetchone()
+        return dict(r) if r else None
 
-        Args:
-            id: ID podnosioca. Ako None, vraća aktivnog podnosioca.
+    def dodaj_podnosioca(self, podaci: Dict[str, Any], godina: Optional[str] = None) -> int:
+        p = {k: str(podaci.get(k) or "").strip() for k in POLJA_PODNOSIOCA}
+        p["telefon"] = telefon_cifre(p["telefon"])
+        with self.transakcija() as c:
+            c.execute("INSERT INTO podnosilac (naziv, pib_jmbg, email, telefon, jmbg) VALUES (?,?,?,?,?)",
+                      tuple(p[k] for k in POLJA_PODNOSIOCA))
+            novi = c.lastrowid
+            if godina:
+                c.execute("INSERT OR IGNORE INTO podnosilac_godina VALUES (?, ?)", (novi, str(godina)))
+        return int(novi)
 
-        Returns:
-            Dict sa podacima o podnosiocu ili None
-        """
-        c = self.conn.cursor()
-        if id is not None:
-            c.execute("SELECT * FROM podnosioc WHERE id = ?", (id,))
-        else:
-            c.execute("SELECT * FROM podnosioc WHERE aktivan = 1 LIMIT 1")
-        row = c.fetchone()
-        if row:
-            return dict(row)
-        return None
+    def sacuvaj_podnosioca(self, podaci: Dict[str, Any], id: int) -> None:
+        p = {k: str(podaci.get(k) or "").strip() for k in POLJA_PODNOSIOCA}
+        p["telefon"] = telefon_cifre(p["telefon"])
+        with self.transakcija() as c:
+            c.execute("UPDATE podnosilac SET naziv=?, pib_jmbg=?, email=?, telefon=?, jmbg=? WHERE id=?",
+                      tuple(p[k] for k in POLJA_PODNOSIOCA) + (id,))
 
-    def ucitaj_sve_podnosioca(self) -> List[Dict[str, Any]]:
-        """Učitava sve podnosiose.
-
-        Returns:
-            List sa svim podnosiocima
-        """
-        c = self.conn.cursor()
-        c.execute("SELECT * FROM podnosioc ORDER BY id")
-        return [dict(row) for row in c.fetchall()]
-
-    def dodaj_podnosioca(self, podaci: Dict[str, str]) -> int:
-        """Dodaje novog podnosioca.
-
-        Args:
-            podaci: Dict sa podacima (naziv, pib_jmbg, email, telefon, jmbg)
-
-        Returns:
-            ID novog podnosioca
-        """
-        _telefon_u_cifre(podaci)
-        c = self.conn.cursor()
-        # Red se upisuje sa eksplicitnim id-jem = prvi slobodan broj, tako da se
-        # id obrisanog podnosioca ponovo koristi (SQLite bi inače, zbog
-        # AUTOINCREMENT, nastavio od najvećeg ikad upotrebljenog broja).
-        # Kandidati: 1 (ako je slobodan) i svaki id+1 iza kog postoji rupa.
-        c.execute('''INSERT INTO podnosioc (id, naziv, pib_jmbg, email, telefon, jmbg, aktivan)
-                     VALUES ((SELECT COALESCE(MIN(k), 1) FROM (
-                                 SELECT 1 AS k WHERE NOT EXISTS
-                                     (SELECT 1 FROM podnosioc WHERE id = 1)
-                                 UNION ALL
-                                 SELECT id + 1 FROM podnosioc x WHERE NOT EXISTS
-                                     (SELECT 1 FROM podnosioc y WHERE y.id = x.id + 1)
-                             )),
-                             ?, ?, ?, ?, ?, ?)''',
-                  (podaci['naziv'], podaci['pib_jmbg'], podaci['email'],
-                   podaci['telefon'], podaci['jmbg'], 0))
-        self.conn.commit()
-        if c.lastrowid is None:
-            raise RuntimeError("Neuspešno dodavanje podnosioca")
-        return c.lastrowid
-
-    def sacuvaj_podnosioca(self, podaci: Dict[str, str], id: Optional[int] = None) -> None:
-        """Čuva podatke o podnosiocu.
-
-        Args:
-            podaci: Dict sa podacima (naziv, pib_jmbg, email, telefon, jmbg)
-            id: ID podnosioca. Ako None, ažurira aktivnog podnosioca.
-        """
-        _telefon_u_cifre(podaci)
-        c = self.conn.cursor()
-        if id is not None:
-            c.execute('''UPDATE podnosioc SET naziv=?, pib_jmbg=?, email=?, telefon=?, jmbg=?
-                         WHERE id=?''',
-                      (podaci['naziv'], podaci['pib_jmbg'], podaci['email'],
-                       podaci['telefon'], podaci['jmbg'], id))
-        else:
-            c.execute('''UPDATE podnosioc SET naziv=?, pib_jmbg=?, email=?, telefon=?, jmbg=?
-                         WHERE aktivan=1''',
-                      (podaci['naziv'], podaci['pib_jmbg'], podaci['email'],
-                       podaci['telefon'], podaci['jmbg']))
-        self.conn.commit()
+    def broj_unosa_podnosioca(self, id: int) -> int:
+        return self.conn.execute("SELECT COUNT(*) FROM unosi WHERE podnosilac_id = ?", (id,)).fetchone()[0]
 
     def obrisi_podnosioca(self, id: int) -> None:
-        """Briše podnosioca.
+        """Briše podnosioca sa SVIM njegovim godinama i unosima (pre toga backup)."""
+        self.backup("pre_brisanja_podnosioca")
+        with self.transakcija() as c:
+            c.execute("DELETE FROM podnosilac WHERE id = ?", (id,))
+        if self.podnosilac_id == id:
+            self.podnosilac_id = None
+            self.godina = None
 
-        Ako je obrisani podnosilac bio aktivan, prvi preostali postaje aktivan —
-        bez toga baza ostaje bez aktivnog podnosioca i generisanje XML prijave
-        prijavljuje da podnosilac nije registrovan iako postoji.
+    def godine_podnosioca(self, id: int) -> List[str]:
+        return [r[0] for r in self.conn.execute(
+            "SELECT godina FROM podnosilac_godina WHERE podnosilac_id = ? ORDER BY godina DESC", (id,))]
 
-        Args:
-            id: ID podnosioca
-        """
-        c = self.conn.cursor()
-        c.execute("SELECT aktivan FROM podnosioc WHERE id = ?", (id,))
-        red = c.fetchone()
-        c.execute("DELETE FROM podnosioc WHERE id = ?", (id,))
-        if red is not None and red[0] == 1:
-            c.execute("SELECT MIN(id) FROM podnosioc")
-            sledeci = c.fetchone()[0]
-            if sledeci is not None:
-                c.execute("UPDATE podnosioc SET aktivan = 1 WHERE id = ?", (sledeci,))
-        self.conn.commit()
+    def dodaj_godinu(self, id: int, godina: str) -> None:
+        with self.transakcija() as c:
+            c.execute("INSERT OR IGNORE INTO podnosilac_godina VALUES (?, ?)", (id, str(godina)))
 
-    def postavi_aktivnog(self, id: int) -> None:
-        """Postavlja aktivnog podnosioca.
+    def broj_unosa_u_godini(self, id: int, godina: str) -> int:
+        return self.conn.execute("SELECT COUNT(*) FROM unosi WHERE podnosilac_id = ? AND godina = ?",
+                                 (id, str(godina))).fetchone()[0]
 
-        Args:
-            id: ID podnosioca
-        """
-        c = self.conn.cursor()
-        c.execute("UPDATE podnosioc SET aktivan = 0")
-        c.execute("UPDATE podnosioc SET aktivan = 1 WHERE id = ?", (id,))
-        self.conn.commit()
+    def ukloni_godinu(self, id: int, godina: str) -> None:
+        """Uklanja godinu podnosioca — samo ako u njoj nema unosa."""
+        if self.broj_unosa_u_godini(id, godina):
+            raise ValueError("Godina %s ima unose i ne može se ukloniti." % godina)
+        with self.transakcija() as c:
+            c.execute("DELETE FROM podnosilac_godina WHERE podnosilac_id = ? AND godina = ?", (id, str(godina)))
 
+    # ------------------------------------------------------------------
+    # Unosi (uvek u kontekstu izabranog podnosioca i godine)
+    # ------------------------------------------------------------------
     def ucitaj_ljude(self) -> List[Dict[str, Any]]:
-        """Učitava sve unose za trenutnu godinu.
-
-        Returns:
-            List sa svim unosima
-        """
-        c = self.conn.cursor()
-        c.execute("SELECT * FROM ljudi WHERE godina = ? ORDER BY id", (self.godina,))
-        return [dict(row) for row in c.fetchall()]
+        """Svi unosi izabranog podnosioca u izabranoj godini (redosled unosa)."""
+        if not self.ima_kontekst():
+            return []
+        pid, god = self._kontekst()
+        return [dict(r) for r in self.conn.execute(
+            "SELECT * FROM unosi WHERE podnosilac_id = ? AND godina = ? ORDER BY id", (pid, god))]
 
     def ucitaj_ljude_stranicu(self, offset: int = 0, limit: int = 100) -> List[Dict[str, Any]]:
-        """Učitava stranicu unosa za trenutnu godinu (lazy loading).
-
-        Args:
-            offset: Početni redni broj (0-based).
-            limit: Broj unosa po stranici.
-
-        Returns:
-            List sa unosima za traženu stranicu
-        """
-        c = self.conn.cursor()
-        c.execute("SELECT * FROM ljudi WHERE godina = ? ORDER BY id LIMIT ? OFFSET ?",
-                  (self.godina, limit, offset))
-        return [dict(row) for row in c.fetchall()]
+        if not self.ima_kontekst():
+            return []
+        pid, god = self._kontekst()
+        return [dict(r) for r in self.conn.execute(
+            "SELECT * FROM unosi WHERE podnosilac_id = ? AND godina = ? ORDER BY id LIMIT ? OFFSET ?",
+            (pid, god, limit, offset))]
 
     def broj_unosa(self) -> int:
-        """Vraća ukupan broj unosa za trenutnu godinu.
+        if not self.ima_kontekst():
+            return 0
+        pid, god = self._kontekst()
+        return self.conn.execute("SELECT COUNT(*) FROM unosi WHERE podnosilac_id = ? AND godina = ?",
+                                 (pid, god)).fetchone()[0]
 
-        Returns:
-            Ukupan broj unosa
+    def ucitaj_unos(self, id: int) -> Optional[Dict[str, Any]]:
+        r = self.conn.execute("SELECT * FROM unosi WHERE id = ?", (id,)).fetchone()
+        return dict(r) if r else None
+
+    def _upisi_unos(self, c: sqlite3.Cursor, podaci: Dict[str, Any],
+                    id: Optional[int] = None, podnosilac_id: Optional[int] = None,
+                    godina: Optional[str] = None) -> int:
+        """INSERT jednog unosa u okviru postojeće transakcije."""
+        if podnosilac_id is None or godina is None:
+            podnosilac_id, godina = self._kontekst()
+        r = normalizuj_unos(podaci)
+        kolone = ("podnosilac_id", "godina") + POLJA_UNOSA
+        vrednosti = [podnosilac_id, str(godina)] + [r[k] for k in POLJA_UNOSA]
+        if id is not None:
+            kolone = ("id",) + kolone
+            vrednosti = [id] + vrednosti
+        c.execute("INSERT INTO unosi (%s) VALUES (%s)" % (", ".join(kolone), ", ".join("?" * len(kolone))),
+                  vrednosti)
+        return int(c.lastrowid)
+
+    def dodaj_osobu(self, podaci: Dict[str, Any]) -> int:
+        """Dodaje unos u izabranog podnosioca i godinu. Vraća id."""
+        with self.transakcija() as c:
+            return self._upisi_unos(c, podaci)
+
+    def vrati_unos(self, red: Dict[str, Any]) -> None:
+        """Vraća obrisani unos sa ISTIM id-jem, podnosiocem i godinom (za undo).
+
+        Pošto je id AUTOINCREMENT, obrisani id se nikad ne dodeljuje drugom
+        unosu, pa je vraćanje sa istim id-jem bezbedno.
         """
-        c = self.conn.cursor()
-        c.execute("SELECT COUNT(*) FROM ljudi WHERE godina = ?", (self.godina,))
-        return c.fetchone()[0]
+        with self.transakcija() as c:
+            c.execute("INSERT OR IGNORE INTO podnosilac_godina VALUES (?, ?)",
+                      (red["podnosilac_id"], red["godina"]))
+            self._upisi_unos(c, red, id=red["id"], podnosilac_id=red["podnosilac_id"], godina=red["godina"])
 
-    def dodaj_osobu(self, podaci: Dict[str, Any]) -> None:
-        """Dodaje novi unos.
+    def izmeni_osobu(self, id: int, podaci: Dict[str, Any]) -> None:
+        r = normalizuj_unos(podaci)
+        with self.transakcija() as c:
+            c.execute("UPDATE unosi SET %s, izmenjeno = datetime('now', 'localtime') WHERE id = ?"
+                      % ", ".join("%s = ?" % k for k in POLJA_UNOSA),
+                      [r[k] for k in POLJA_UNOSA] + [id])
 
-        Args:
-            podaci: Dict sa podacima o osobi
-        """
-        _telefon_u_cifre(podaci)
-        c = self.conn.cursor()
-        c.execute('''INSERT INTO ljudi (godina, vrsta_prometa, vrsta_identifikatora,
-                     identifikator, ime_naziv, opstina, adresa, email_osobe,
-                     telefon, broj_gazdinstva, naziv_gazdinstva, datum, datum_do, iznos_prometa)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
-                  (self.godina, podaci['vrsta_prometa'], podaci['vrsta_identifikatora'],
-                   podaci['identifikator'], podaci['ime_naziv'], podaci['opstina'],
-                   podaci['adresa'], podaci.get('email_osobe', ''), podaci['telefon'],
-                   podaci.get('broj_gazdinstva', ''), podaci.get('naziv_gazdinstva', ''),
-                   podaci['datum'], podaci['datum_do'], podaci['iznos_prometa']))
-        self.conn.commit()
+    def obrisi_osobu(self, id: int) -> None:
+        with self.transakcija() as c:
+            c.execute("DELETE FROM unosi WHERE id = ?", (id,))
+
+    def zameni_osobu(self, stari_id: int, podaci: Dict[str, Any]) -> int:
+        """Briše stari i upisuje novi unos u jednoj transakciji. Vraća novi id."""
+        with self.transakcija() as c:
+            c.execute("DELETE FROM unosi WHERE id = ?", (stari_id,))
+            return self._upisi_unos(c, podaci)
+
+    def obrisi_sve(self) -> int:
+        """Briše sve unose izabranog podnosioca u izabranoj godini (pre toga backup)."""
+        pid, god = self._kontekst()
+        self.backup("pre_brisanja_svih")
+        with self.transakcija() as c:
+            c.execute("DELETE FROM unosi WHERE podnosilac_id = ? AND godina = ?", (pid, god))
+            return c.rowcount
 
     def pronadji_po_identifikatoru(self, identifikator: str) -> Optional[Dict[str, Any]]:
-        """Vraća poslednji unet unos sa datim identifikatorom (JMBG/PIB/EBS).
-
-        Koristi se za popunjavanje forme kod ponovnog unosa iste osobe: dovoljno
-        je ukucati JMBG, a ostali podaci se prepišu iz prethodnog unosa — datumi
-        i iznos ostaju da se unesu za novi period.
-
-        Args:
-            identifikator: JMBG/PIB/EBS.
-
-        Returns:
-            Dict sa poslednjim takvim unosom ili None.
-        """
-        c = self.conn.cursor()
-        c.execute('''SELECT * FROM ljudi WHERE identifikator = ? AND godina = ?
-                     ORDER BY id DESC LIMIT 1''',
-                  (identifikator, self.godina))
-        row = c.fetchone()
-        if row:
-            return dict(row)
-        return None
+        """Poslednji unos sa ovim identifikatorom kod izabranog podnosioca (bilo koje
+        godine) — za prepis podataka iste osobe u novi unos."""
+        if self.podnosilac_id is None:
+            return None
+        r = self.conn.execute(
+            "SELECT * FROM unosi WHERE podnosilac_id = ? AND identifikator = ? "
+            "ORDER BY godina DESC, id DESC LIMIT 1", (self.podnosilac_id, identifikator)).fetchone()
+        return dict(r) if r else None
 
     def ucitaj_po_identifikatoru(self, identifikator: str) -> List[Dict[str, Any]]:
-        """Učitava SVE unose sa datim identifikatorom za tekuću godinu.
-
-        Args:
-            identifikator: JMBG/PIB/EBS.
-
-        Returns:
-            Lista unosa, sortirana po datumu.
-        """
-        c = self.conn.cursor()
-        c.execute('''SELECT * FROM ljudi WHERE identifikator = ? AND godina = ?
-                     ORDER BY datum, id''',
-                  (identifikator, self.godina))
-        return [dict(row) for row in c.fetchall()]
+        if not self.ima_kontekst():
+            return []
+        pid, god = self._kontekst()
+        return [dict(r) for r in self.conn.execute(
+            "SELECT * FROM unosi WHERE podnosilac_id = ? AND godina = ? AND identifikator = ? "
+            "ORDER BY datum, id", (pid, god, identifikator))]
 
     def razlike_po_identifikatoru(self, identifikator: str) -> Dict[str, List[tuple]]:
-        """Traži polja koja se razlikuju među unosima istog identifikatora.
-
-        Ista osoba treba da ima iste podatke (ime, opština, adresa, telefon…) u
-        svim unosima tokom godine. Ako se neko polje razlikuje, verovatno je
-        negde pogrešno uneto — pa se to prijavljuje korisniku.
-
-        Datumi i iznos se NE proveravaju: oni se po definiciji razlikuju između
-        unosa (svaki unos pokriva svoj period).
-
-        Args:
-            identifikator: JMBG/PIB/EBS.
-
-        Returns:
-            Dict {ime_polja: [(vrednost, broj_pojavljivanja), ...]} samo za polja
-            koja imaju više od jedne različite vrednosti. Prazan dict ako je sve isto.
-        """
+        """Polja koja se razlikuju među unosima istog identifikatora u godini."""
         polja = ("ime_naziv", "opstina", "adresa", "email_osobe", "telefon",
-                 "broj_gazdinstva", "naziv_gazdinstva", "vrsta_prometa",
-                 "vrsta_identifikatora")
+                 "broj_gazdinstva", "naziv_gazdinstva", "vrsta_prometa", "vrsta_identifikatora")
         unosi = self.ucitaj_po_identifikatoru(identifikator)
         razlike: Dict[str, List[tuple]] = {}
         if len(unosi) < 2:
             return razlike
-
         for polje in polja:
-            # Grupiši po normalizovanoj vrednosti (bez razlike u velikim slovima
-            # i praznim mestima), a prikaži originalnu.
             grupe: Dict[str, List] = {}
             for o in unosi:
                 original = (o.get(polje) or "").strip()
-                kljuc = original.casefold()
-                if kljuc not in grupe:
-                    grupe[kljuc] = [original, 0]
-                grupe[kljuc][1] += 1
+                grupe.setdefault(original.casefold(), [original, 0])[1] += 1
             if len(grupe) > 1:
-                razlike[polje] = sorted(((v, n) for v, n in grupe.values()),
-                                        key=lambda t: (-t[1], t[0]))
+                razlike[polje] = sorted(((v, n) for v, n in grupe.values()), key=lambda t: (-t[1], t[0]))
         return razlike
 
     def ima_duplikat(self, identifikator: str, datum: str) -> Optional[Dict[str, Any]]:
-        """Proverava da li već postoji unos sa istim identifikatorom i datumom.
+        if not self.ima_kontekst():
+            return None
+        pid, god = self._kontekst()
+        r = self.conn.execute(
+            "SELECT * FROM unosi WHERE podnosilac_id = ? AND godina = ? AND identifikator = ? AND datum = ?",
+            (pid, god, identifikator, datum)).fetchone()
+        return dict(r) if r else None
 
-        Args:
-            identifikator: JMBG/PIB/EBS
-            datum: Datum u ISO formatu (YYYY-MM-DD)
-
-        Returns:
-            Dict sa postojećim unosom ili None
-        """
-        c = self.conn.cursor()
-        c.execute('''SELECT * FROM ljudi WHERE identifikator = ? AND datum = ? AND godina = ?''',
-                  (identifikator, datum, self.godina))
-        row = c.fetchone()
-        if row:
-            return dict(row)
-        return None
-
-    def izmeni_osobu(self, id: int, podaci: Dict[str, Any]) -> None:
-        """Menja postojeći unos.
-
-        Args:
-            id: ID unosa
-            podaci: Dict sa novim podacima
-        """
-        _telefon_u_cifre(podaci)
-        c = self.conn.cursor()
-        c.execute('''UPDATE ljudi SET vrsta_prometa=?, vrsta_identifikatora=?,
-                     identifikator=?, ime_naziv=?, opstina=?, adresa=?,
-                     email_osobe=?, telefon=?, broj_gazdinstva=?, naziv_gazdinstva=?,
-                     datum=?, datum_do=?, iznos_prometa=? WHERE id=?''',
-                  (podaci['vrsta_prometa'], podaci['vrsta_identifikatora'],
-                   podaci['identifikator'], podaci['ime_naziv'], podaci['opstina'],
-                   podaci['adresa'], podaci.get('email_osobe', ''), podaci['telefon'],
-                   podaci.get('broj_gazdinstva', ''), podaci.get('naziv_gazdinstva', ''),
-                   podaci['datum'], podaci['datum_do'], podaci['iznos_prometa'], id))
-        self.conn.commit()
-
-    def obrisi_osobu(self, id: int) -> None:
-        """Briše unos.
-
-        Args:
-            id: ID unosa
-        """
-        c = self.conn.cursor()
-        c.execute("DELETE FROM ljudi WHERE id = ?", (id,))
-        self.conn.commit()
-
-    def obrisi_sve(self) -> int:
-        """Briše sve unose za trenutnu godinu.
-
-        Returns:
-            Broj obrisanih unosa
-        """
-        c = self.conn.cursor()
-        c.execute("DELETE FROM ljudi WHERE godina = ?", (self.godina,))
-        broj = c.rowcount
-        self.conn.commit()
-        return broj
-
+    # ------------------------------------------------------------------
+    # Pretraga i statistika
+    # ------------------------------------------------------------------
     def pretraga(self, uslov: str, parametri: Optional[List[Any]] = None) -> List[Dict[str, Any]]:
-        """Pretražuje unose.
-
-        Args:
-            uslov: SQL WHERE uslov
-            parametri: Lista parametara
-
-        Returns:
-            List sa rezultatima
-        """
-        c = self.conn.cursor()
-        c.execute(f"SELECT * FROM ljudi WHERE godina = ? AND {uslov}",
-                  (self.godina, *(parametri or [])))
-        return [dict(row) for row in c.fetchall()]
+        if not self.ima_kontekst():
+            return []
+        pid, god = self._kontekst()
+        return [dict(r) for r in self.conn.execute(
+            "SELECT * FROM unosi WHERE podnosilac_id = ? AND godina = ? AND (%s) ORDER BY id" % uslov,
+            (pid, god, *(parametri or [])))]
 
     def pretrazi_po(self, kriterijum: str, vrednost: str) -> List[Dict[str, Any]]:
-        """Pretražuje unose po imenovanom kriterijumu iz ProzorPretrage.
-
-        Kriterijumi dijaloga nisu imena kolona u bazi ('ime' -> ime_naziv,
-        'iznos_od' -> iznos_prometa >= ...), pa se ovde prevode u SQL uslov i
-        parametre. Bez ovog prevoda pretraga je pucala sa
-        ``no such column: ime`` / ``Incorrect number of bindings``.
-
-        Args:
-            kriterijum: "opstina", "ime", "identifikator", "iznos_od",
-                "iznos_do", "datum_od" ili "datum_do".
-            vrednost: Uneta vrednost.
-
-        Returns:
-            List sa rezultatima.
-        """
         vrednost = (vrednost or "").strip()
-        if kriterijum == "opstina":
-            return self.pretraga("opstina LIKE ?", [f"%{vrednost}%"])
-        if kriterijum == "ime":
-            return self.pretraga("ime_naziv LIKE ?", [f"%{vrednost}%"])
-        if kriterijum == "identifikator":
-            return self.pretraga("identifikator LIKE ?", [f"%{vrednost}%"])
+        tekstualni = {"opstina": "opstina", "ime": "ime_naziv", "identifikator": "identifikator"}
+        if kriterijum in tekstualni:
+            return self.pretraga("%s LIKE ?" % tekstualni[kriterijum], ["%" + vrednost + "%"])
         if kriterijum in ("iznos_od", "iznos_do"):
             try:
                 broj = int(vrednost)
             except ValueError:
                 return []
-            if kriterijum == "iznos_od":
-                return self.pretraga("iznos_prometa >= ?", [broj])
-            return self.pretraga("iznos_prometa <= ?", [broj])
+            return self.pretraga("iznos_prometa %s ?" % (">=" if kriterijum == "iznos_od" else "<="), [broj])
         if kriterijum in ("datum_od", "datum_do"):
-            # datumi se u bazi čuvaju kao ISO (YYYY-MM-DD)
-            try:
-                datum = konvertuj_datum(vrednost)
-            except ValueError:
+            iso = datum_u_iso(vrednost)
+            if not iso:
                 return []
-            if kriterijum == "datum_od":
-                return self.pretraga("datum >= ?", [datum])
-            return self.pretraga("datum <= ?", [datum])
-        # Nepoznat kriterijum — pretraži po identifikatoru (bezbedan fallback)
-        return self.pretraga("identifikator LIKE ?", [f"%{vrednost}%"])
+            return self.pretraga("datum %s ?" % (">=" if kriterijum == "datum_od" else "<="), [iso])
+        return self.pretraga("identifikator LIKE ?", ["%" + vrednost + "%"])
 
     def statistika(self) -> Dict[str, Any]:
-        """Vraća statistiku za trenutnu godinu.
+        if not self.ima_kontekst():
+            return {"ukupno": 0, "ukupan_iznos": 0, "po_opstini": [], "po_vrsti_prometa": []}
+        pid, god = self._kontekst()
+        uslov, par = "WHERE podnosilac_id = ? AND godina = ?", (pid, god)
+        ukupno, iznos = self.conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(iznos_prometa), 0) FROM unosi " + uslov, par).fetchone()
+        po_opstini = [{"opstina": r[0] or "Bez opštine", "broj": r[1], "iznos": r[2]}
+                      for r in self.conn.execute(
+                          "SELECT opstina, COUNT(*), COALESCE(SUM(iznos_prometa), 0) FROM unosi "
+                          + uslov + " GROUP BY opstina ORDER BY opstina", par)]
+        po_vrsti = [{"vrsta_prometa": r[0], "broj": r[1], "iznos": r[2]}
+                    for r in self.conn.execute(
+                        "SELECT vrsta_prometa, COUNT(*), COALESCE(SUM(iznos_prometa), 0) FROM unosi "
+                        + uslov + " GROUP BY vrsta_prometa ORDER BY vrsta_prometa", par)]
+        return {"ukupno": ukupno, "ukupan_iznos": iznos, "po_opstini": po_opstini, "po_vrsti_prometa": po_vrsti}
 
-        Returns:
-            Dict sa statistikom: ukupno, ukupan_iznos, po_opstini i po_vrsti_prometa
-            (obe grupacije kao lista reči sa ključevima 'opstina'/'vrsta_prometa',
-            'broj' i 'iznos', spremna za prikaz u ProzorStatistike)
-        """
-        c = self.conn.cursor()
-        c.execute("SELECT COUNT(*), COALESCE(SUM(iznos_prometa), 0) FROM ljudi WHERE godina = ?",
-                  (self.godina,))
-        row = c.fetchone()
-        ukupno = row[0]
-        ukupan_iznos = row[1]
+    # ------------------------------------------------------------------
+    # Grupni uvoz (CSV / XML): sve ili ništa, bez duplikata
+    # ------------------------------------------------------------------
+    def _postoji_isti(self, c: sqlite3.Cursor, r: Dict[str, Any]) -> bool:
+        pid, god = self._kontekst()
+        return c.execute(
+            "SELECT 1 FROM unosi WHERE podnosilac_id = ? AND godina = ? AND identifikator = ? "
+            "AND datum = ? AND datum_do = ? AND iznos_prometa = ? AND vrsta_prometa = ? LIMIT 1",
+            (pid, god, r["identifikator"], r["datum"], r["datum_do"], r["iznos_prometa"],
+             r["vrsta_prometa"])).fetchone() is not None
 
-        c.execute("SELECT opstina, COUNT(*), COALESCE(SUM(iznos_prometa), 0) FROM ljudi "
-                  "WHERE godina = ? GROUP BY opstina ORDER BY opstina",
-                  (self.godina,))
-        po_opstini = [{'opstina': r[0] or "Bez opštine", 'broj': r[1], 'iznos': r[2]}
-                      for r in c.fetchall()]
+    def uvezi_unose(self, redovi: List[Tuple[str, Dict[str, Any]]]) -> Dict[str, Any]:
+        """Uvozi listu unosa u izabranog podnosioca i godinu.
 
-        c.execute("SELECT vrsta_prometa, COUNT(*), COALESCE(SUM(iznos_prometa), 0) FROM ljudi "
-                  "WHERE godina = ? GROUP BY vrsta_prometa ORDER BY vrsta_prometa",
-                  (self.godina,))
-        po_vrsti_prometa = [{'vrsta_prometa': r[0], 'broj': r[1], 'iznos': r[2]}
-                            for r in c.fetchall()]
-
-        return {
-            'ukupno': ukupno,
-            'ukupan_iznos': ukupan_iznos,
-            'po_opstini': po_opstini,
-            'po_vrsti_prometa': po_vrsti_prometa,
-        }
-
-    def export_csv(self, fajl_putanja: str) -> None:
-        """Izvozi podatke u CSV fajl.
+        Svaki red se proverava istim pravilima kao ručni unos. Ako IJEDAN red
+        ima grešku, ne uvozi se ništa (``GreskaUvoza`` sa spiskom grešaka po
+        redovima). Unosi koji već postoje (isti identifikator, datumi, iznos i
+        vrsta) se preskaču, pa ponovni uvoz istog fajla ne duplira podatke.
 
         Args:
-            fajl_putanja: Putanja do CSV fajla
+            redovi: Lista (oznaka_reda, podaci), npr. ("red 5", {...}).
+
+        Returns:
+            {"uvezeno": n, "preskoceno": m, "upozorenja": [...]}
         """
+        pid, god = self._kontekst()
+        greske: List[str] = []
+        upozorenja: List[str] = []
+        pripremljeni = []
+        for oznaka, podaci in redovi:
+            r = normalizuj_unos(podaci)
+            g, u = proveri_unos(r, god)
+            greske += ["%s: %s" % (oznaka, x) for x in g]
+            upozorenja += ["%s: %s" % (oznaka, x) for x in u]
+            pripremljeni.append(r)
+        if greske:
+            raise GreskaUvoza(greske)
+        if not pripremljeni:
+            raise GreskaUvoza(["Fajl ne sadrži nijedan unos."])
+
+        self.backup("pre_uvoza")
+        uvezeno = preskoceno = 0
+        with self.transakcija() as c:
+            for r in pripremljeni:
+                if self._postoji_isti(c, r):
+                    preskoceno += 1
+                    continue
+                self._upisi_unos(c, r, podnosilac_id=pid, godina=god)
+                uvezeno += 1
+        return {"uvezeno": uvezeno, "preskoceno": preskoceno, "upozorenja": upozorenja}
+
+    def export_csv(self, fajl_putanja: str) -> int:
+        """Izvozi unose (kolone kompatibilne sa uvozom; datumi DD.MM.YYYY)."""
         ljudi = self.ucitaj_ljude()
-        if not ljudi:
-            return
+        with open(fajl_putanja, "w", encoding="utf-8-sig", newline="") as f:
+            w = csv.writer(f, delimiter=";")
+            w.writerow(POLJA_UNOSA)
+            for o in ljudi:
+                red = []
+                for k in POLJA_UNOSA:
+                    v = o.get(k, "")
+                    if k in ("datum", "datum_do") and v:
+                        v = datetime.date.fromisoformat(v).strftime("%d.%m.%Y")
+                    red.append(v)
+                w.writerow(red)
+        return len(ljudi)
 
-        with open(fajl_putanja, 'w', encoding='utf-8-sig', newline='') as f:
-            writer = csv.DictWriter(f, fieldnames=ljudi[0].keys(), delimiter=';')
-            writer.writeheader()
-            writer.writerows(ljudi)
-
-    def import_csv(self, fajl_putanja: str) -> tuple:
-        """Uvozi podatke iz CSV fajla.
-
-        Args:
-            fajl_putanja: Putanja do CSV fajla
-
-        Returns:
-            Tuple (uspeh: bool, poruka: str, broj: int)
-        """
-        broj = 0
-        try:
-            with open(fajl_putanja, 'r', encoding='utf-8-sig') as f:
-                reader = csv.DictReader(f, delimiter=';')
-                for row in reader:
-                    # Konvertuj datum u ISO format
-                    for polje in ['datum', 'datum_do']:
-                        if polje in row and row[polje]:
-                            for fmt in ['%Y-%m-%d', '%d/%m/%Y', '%d.%m.%Y']:
-                                try:
-                                    row[polje] = datetime.datetime.strptime(row[polje].strip(), fmt).strftime('%Y-%m-%d')
-                                    break
-                                except ValueError:
-                                    continue
-
-                    # Konvertuj iznos u int
-                    if 'iznos_prometa' in row:
-                        row['iznos_prometa'] = int(row['iznos_prometa'])
-
-                    self.dodaj_osobu(row)
-                    broj += 1
-            return (True, f"Uvezeno {broj} unosa.", broj)
-        except Exception as e:
-            return (False, f"Greška pri uvozu: {e}", 0)
-
-    def zatvori(self) -> None:
-        """Zatvara konekciju sa bazom."""
-        if self.conn:
-            self.conn.close()
+    @staticmethod
+    def procitaj_csv(fajl_putanja: str) -> List[Tuple[str, Dict[str, Any]]]:
+        """Čita CSV (separator ; ili ,) u listu (oznaka_reda, podaci)."""
+        with open(fajl_putanja, "r", encoding="utf-8-sig", newline="") as f:
+            uzorak = f.read(4096)
+            f.seek(0)
+            delim = ";" if uzorak.count(";") >= uzorak.count(",") else ","
+            reader = csv.DictReader(f, delimiter=delim)
+            nedostaju = [k for k in POLJA_UNOSA if k not in (reader.fieldnames or [])
+                         and k not in ("email_osobe", "broj_gazdinstva", "naziv_gazdinstva")]
+            if nedostaju:
+                raise GreskaUvoza(["CSV nema obavezne kolone: " + ", ".join(nedostaju)])
+            return [("Red %d" % (i + 2), dict(red)) for i, red in enumerate(reader)]
 
 
-def migriraj_json_u_sqlite(godina: str) -> tuple:
-    """Migrira JSON bazu u SQLite.
+# ---------------------------------------------------------------------------
+# Prenos starih baza (baza_YYYY.db iz v13–v16) u novu bazu
+# ---------------------------------------------------------------------------
+def _kljuc_podnosioca(p: Dict[str, Any]) -> Tuple[str, str, str]:
+    pib = (p.get("pib_jmbg") or "").strip()
+    jmbg = (p.get("jmbg") or "").strip()
+    if pib or jmbg:
+        return (pib, jmbg, "")
+    return ("", "", (p.get("naziv") or "").strip().casefold())
 
-    Args:
-        godina: Godina za koju se vrši migracija
+
+def uvezi_staru_bazu(db: Database, putanja: str) -> Dict[str, Any]:
+    """Prenosi jednu staru bazu ``baza_YYYY.db`` u novu bazu.
+
+    - Podnosioci se spajaju po PIB/JMBG (isti podnosilac iz više godina
+      postaje jedan podnosilac sa više godina).
+    - Unosi idu podnosiocu koji je bio *aktivan* u tom fajlu (ako aktivnog
+      nema — prvom; ako podnosilaca uopšte nema, pravi se "Podnosilac YYYY").
+    - Stari fajl se samo čita, ne menja se.
+    - Isti fajl se ne prenosi dva puta (pamti se u tabeli meta).
 
     Returns:
-        Tuple (uspeh: bool, poruka: str)
+        {"fajl", "godina", "podnosilac", "unosa", "preskoceno"}
     """
-    json_file = f"baza_{godina}.json"
-    if not os.path.exists(json_file):
-        return (False, "Nema JSON fajla za migraciju.")
+    ime = os.path.basename(putanja)
+    oznaka = "uvezen:" + ime
+    if db.meta(oznaka):
+        return {"fajl": ime, "vec_uvezen": True}
 
+    stara = sqlite3.connect("file:%s?mode=ro" % os.path.abspath(putanja), uri=True)
+    stara.row_factory = sqlite3.Row
     try:
-        with open(json_file, 'r', encoding='utf-8') as f:
-            data = json.load(f)
+        tabele = {r[0] for r in stara.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        podnosioci = [dict(r) for r in stara.execute("SELECT * FROM podnosioc")] if "podnosioc" in tabele else []
+        ljudi = [dict(r) for r in stara.execute("SELECT * FROM ljudi ORDER BY id")] if "ljudi" in tabele else []
+    finally:
+        stara.close()
 
-        db = Database(godina)
-        db.kreiraj_tabele()
+    godina_fajla = "".join(ch for ch in ime if ch.isdigit())[:4] or None
+    postojeci = {_kljuc_podnosioca(p): p["id"] for p in db.ucitaj_sve_podnosioce()}
 
-        if 'podnosioc' in data:
-            p = data['podnosioc']
-            db.dodaj_podnosioca({
-                'naziv': f"Podnosilac {godina}",
-                'pib_jmbg': p.get('pib_jmbg', ''),
-                'email': p.get('email', ''),
-                'telefon': p.get('telefon', ''),
-                'jmbg': p.get('jmbg', ''),
-            })
-            # Postavi prvog podnosioca kao aktivnog
-            podnosioci = db.ucitaj_sve_podnosioca()
-            if podnosioci:
-                db.postavi_aktivnog(podnosioci[0]['id'])
+    def obezbedi_podnosioca(p: Dict[str, Any]) -> int:
+        kljuc = _kljuc_podnosioca(p)
+        if kljuc in postojeci:
+            return postojeci[kljuc]
+        podaci = {k: p.get(k, "") for k in POLJA_PODNOSIOCA}
+        if not (podaci.get("naziv") or "").strip():
+            podaci["naziv"] = "Podnosilac %s" % (godina_fajla or "")
+        novi = db.dodaj_podnosioca(podaci)
+        postojeci[kljuc] = novi
+        return novi
 
-        for osoba in data.get('ljudi', []):
-            db.dodaj_osobu(osoba)
+    for p in podnosioci:
+        obezbedi_podnosioca(p)
+    if podnosioci:
+        aktivni = [p for p in podnosioci if p.get("aktivan") == 1] or podnosioci
+        vlasnik = obezbedi_podnosioca(aktivni[0])
+    else:
+        vlasnik = obezbedi_podnosioca({"naziv": "Podnosilac %s" % (godina_fajla or "")})
 
-        db.zatvori()
-        os.rename(json_file, f"{json_file}.backup")
-        return (True, "Migracija uspešno završena.")
-    except Exception as e:
-        return (False, f"Greška pri migraciji: {e}")
+    unosa = preskoceno = 0
+    with db.transakcija() as c:
+        for o in ljudi:
+            godina = str(o.get("godina") or godina_fajla or "")
+            if not godina:
+                preskoceno += 1
+                continue
+            c.execute("INSERT OR IGNORE INTO podnosilac_godina VALUES (?, ?)", (vlasnik, godina))
+            db._upisi_unos(c, o, podnosilac_id=vlasnik, godina=godina)
+            unosa += 1
+        if godina_fajla:
+            c.execute("INSERT OR IGNORE INTO podnosilac_godina VALUES (?, ?)", (vlasnik, godina_fajla))
+        c.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)",
+                  (oznaka, datetime.datetime.now().isoformat(timespec="seconds")))
+    naziv = (db.ucitaj_podnosioca(vlasnik) or {}).get("naziv", "")
+    logger.info("Preneta stara baza %s: %d unosa -> podnosilac %s", ime, unosa, naziv)
+    return {"fajl": ime, "godina": godina_fajla, "podnosilac": naziv,
+            "unosa": unosa, "preskoceno": preskoceno}
+
+
+def pronadji_stare_baze(*folderi: str) -> List[str]:
+    """Pronalazi ``baza_YYYY.db`` fajlove u zadatim folderima."""
+    nadjeni: List[str] = []
+    for folder in folderi:
+        for f in sorted(glob.glob(os.path.join(folder, "baza_[0-9][0-9][0-9][0-9].db"))):
+            if os.path.abspath(f) not in nadjeni:
+                nadjeni.append(os.path.abspath(f))
+    return nadjeni

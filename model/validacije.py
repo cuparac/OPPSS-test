@@ -1,237 +1,313 @@
-"""Validacione funkcije za OPPSS Generator.
+"""Validacije za OPPSS Generator.
 
-Sadrži funkcije za proveru JMBG-a, EBS-a, konverziju datuma
-i učitavanje XSD šeme.
+Pravila su usklađena sa zvaničnom šemom ``opps.xsd`` (Poreska uprava) i sa
+pravilima koja važe pri ručnom unosu na portalu ePorezi:
+
+- e-pošta izvršioca prometa NIJE obavezna (ako je uneta, mora biti ispravna)
+- broj i naziv poljoprivrednog gazdinstva NISU obavezni
+- e-pošta PODNOSIOCA je obavezna (šema: ``EPostaPodnosioca`` minOccurs=1)
+- glavni slučaj su fizička lica (JMBG); PIB i EBS su podržani kao rezerva
+
+Funkcije ``proveri_unos`` i ``proveri_podnosioca`` vraćaju dve liste:
+``greske`` (unos se ne može sačuvati / XML se ne može napraviti) i
+``upozorenja`` (korisnik može svesno da potvrdi, npr. JMBG sa neispravnom
+kontrolnom cifrom).
 """
 
 from __future__ import annotations
 
 import datetime
-from typing import Optional
+import re
+from typing import Any, Dict, List, Optional, Tuple
 
 from lxml import etree
 
-# XSD šema je ugrađena u kod
-XSD_CONTENT = '''<?xml version="1.0" encoding="UTF-8"?>
-<xs:schema elementFormDefault="qualified" targetNamespace="http://pid.purs.gov.rs" version="1.0.0"
-           xmlns:xs="http://www.w3.org/2001/XMLSchema"
-           xmlns:tns="http://pid.purs.gov.rs">
-    <xs:element name="PoreskaDeklaracija" type="tns:PoreskaDeklaracijaType"/>
-    <xs:complexType name="PoreskaDeklaracijaType">
-        <xs:sequence>
-            <xs:element name="OPPPSSPrijava" maxOccurs="1" minOccurs="1" type="tns:OPPPSSPrijavaType"/>
-        </xs:sequence>
-    </xs:complexType>
-    <xs:complexType name="OPPPSSPrijavaType">
-        <xs:sequence>
-            <xs:element name="PodaciOPrijavi" maxOccurs="1" minOccurs="1" type="tns:PodaciOPrijaviType"/>
-        </xs:sequence>
-    </xs:complexType>
-    <xs:complexType name="PodaciOPrijaviType">
-        <xs:sequence>
-            <xs:element name="KlijentskaOznakaDeklaracije" maxOccurs="1" minOccurs="0" type="tns:String255Type"/>
-            <xs:element name="PortalOznakaDeklaracije" maxOccurs="1" minOccurs="0" type="tns:String255Type"/>
-            <xs:element name="PodaciOObrascu" maxOccurs="1" minOccurs="1" type="tns:PodaciOObrascuType"/>
-            <xs:element name="PodaciOPodnosiocu" maxOccurs="1" minOccurs="1" type="tns:PodaciOPodnosiocuType"/>
-            <xs:element name="PodaciOPrometu" minOccurs="1" maxOccurs="unbounded" type="tns:PodaciOPrometuType"/>
-        </xs:sequence>
-    </xs:complexType>
-    <xs:complexType name="PodaciOObrascuType">
-        <xs:sequence>
-            <xs:element name="PoreskiPeriod" type="xs:positiveInteger" maxOccurs="1" minOccurs="1"/>
-            <xs:element name="IspravkaObavestenja" type="xs:boolean" maxOccurs="1" minOccurs="0"/>
-            <xs:element name="JBIPKojaSeMenja" type="xs:long" maxOccurs="1" minOccurs="0"/>
-        </xs:sequence>
-    </xs:complexType>
-    <xs:complexType name="PodaciOPodnosiocuType">
-        <xs:sequence>
-            <xs:element name="PIBJMBG" type="tns:PIBJMBGTip" minOccurs="1" maxOccurs="1"/>
-            <xs:element name="EPostaPodnosioca" type="tns:eMailAdresaType" minOccurs="1" maxOccurs="1"/>
-            <xs:element name="TelefonPodnosioca" type="tns:String255Type" maxOccurs="1" minOccurs="1"/>
-            <xs:element name="JMBGPodnosioca" type="tns:JMBGType" minOccurs="1" maxOccurs="1"/>
-        </xs:sequence>
-    </xs:complexType>
-    <xs:complexType name="PodaciOPrometuType">
-        <xs:sequence>
-            <xs:element name="VrstaPrometa" type="xs:integer" minOccurs="1" maxOccurs="1"/>
-            <xs:element name="VrstaIdentifikatora" type="xs:integer" minOccurs="1" maxOccurs="1"/>
-            <xs:element name="Identifikator" type="tns:String255Type" minOccurs="1" maxOccurs="1"/>
-            <xs:element name="ImeNaziv" type="tns:String255Type" minOccurs="1" maxOccurs="1"/>
-            <xs:element name="Opstina" type="tns:String255Type" minOccurs="1" maxOccurs="1"/>
-            <xs:element name="Adresa" type="tns:String255Type" minOccurs="1" maxOccurs="1"/>
-            <xs:element name="EPosta" type="tns:eMailAdresaType" minOccurs="0" maxOccurs="1"/>
-            <xs:element name="Telefon" type="tns:String255Type" minOccurs="1" maxOccurs="1"/>
-            <xs:element name="BrojGazdinstva" type="tns:String255Type" minOccurs="0" maxOccurs="1"/>
-            <xs:element name="NazivGazdinstva" type="tns:String255Type" minOccurs="0" maxOccurs="1"/>
-            <xs:element name="Datum" type="xs:date" minOccurs="1" maxOccurs="1"/>
-            <xs:element name="DatumDo" type="xs:date" minOccurs="1" maxOccurs="1"/>
-            <xs:element name="IznosPrometa" type="xs:long" minOccurs="1" maxOccurs="1"/>
-        </xs:sequence>
-    </xs:complexType>
-    <xs:simpleType name="PIBJMBGTip">
-        <xs:restriction base="xs:string">
-            <xs:pattern value="([0-9]{9}|[0-9]{13})"/>
-        </xs:restriction>
-    </xs:simpleType>
-    <xs:simpleType name="JMBGType">
-        <xs:restriction base="xs:string">
-            <xs:pattern value="[0-9]{13}"/>
-        </xs:restriction>
-    </xs:simpleType>
-    <xs:simpleType name="eMailAdresaType">
-        <xs:restriction base="xs:string">
-            <xs:pattern value="[^@]+@[^@]+\\.[^@]+"/>
-        </xs:restriction>
-    </xs:simpleType>
-    <xs:simpleType name="String255Type">
-        <xs:restriction base="xs:string">
-            <xs:maxLength value="255"/>
-        </xs:restriction>
-    </xs:simpleType>
-</xs:schema>'''
+from .putanje import putanja_xsd
 
+# ---------------------------------------------------------------------------
+# Šifarnici (iz opps.xsd)
+# ---------------------------------------------------------------------------
+VRSTE_PROMETA = {"1": "Poljoprivredni proizvodi/usluge", "2": "Sekundarne sirovine"}
+VRSTE_IDENTIFIKATORA = {"1": "JMBG", "0": "PIB", "5": "EBS"}
+DUZINA_IDENTIFIKATORA = {"1": 13, "0": 9, "5": 9}
 
-def validan_jmbg(jmbg: str) -> bool:
-    """Proverava ispravnost JMBG-a.
+# Dužine polja iz šeme
+MAX_STRING = 255            # String255Type
+MAX_NAZIV_GAZDINSTVA = 2000  # String2000Type
+MAX_EMAIL = 512
 
-    Args:
-        jmbg: 13-cifreni matični broj
+# Šablon e-pošte iz zvanične šeme (eMailAdresaType). XSD šabloni su uvek
+# "ceo string", pa se ovde koristi fullmatch.
+EMAIL_SABLON = re.compile(
+    r"[A-Za-z0-9_]+([-+.'][A-Za-z0-9_]+)*@[A-Za-z0-9_]+([-.][A-Za-z0-9_]+)*"
+    r"\.[A-Za-z0-9_]+([-.][A-Za-z0-9_]+)*")
 
-    Returns:
-        True ako je JMBG ispravan, False inače
-
-    Raises:
-        ValueError: ako JMBG nije 13 cifara
-    """
-    if len(jmbg) != 13 or not jmbg.isdigit():
-        raise ValueError("JMBG mora imati 13 cifara")
-
-    dan = int(jmbg[0:2])
-    mesec = int(jmbg[2:4])
-    godina = int(jmbg[4:7])
-
-    # Proveri oba raspona godina (1000-1999 i 2000-2999)
-    for godina_base in [1000, 2000]:
-        try:
-            datetime.date(godina_base + godina, mesec, dan)
-            break
-        except ValueError:
-            continue
-    else:
-        return False
-
-    # Kontrolna cifra
-    tezine = [7, 6, 5, 4, 3, 2]
-    zbir = sum(int(jmbg[i]) * tezine[i % 6] for i in range(12))
-    kontrolna = 11 - (zbir % 11)
-    if kontrolna > 9:
-        kontrolna = 0
-
-    return kontrolna == int(jmbg[12])
-
-
-def validan_ebs(ebs: str) -> bool:
-    """Proverava ispravnost EBS-a.
-
-    Args:
-        ebs: 9-cifreni jedinstveni broj subjekta
-
-    Returns:
-        True ako je EBS ispravan, False inače
-    """
-    return len(ebs) == 9 and ebs.isdigit()
-
-
-# Dozvoljeni broj cifara u broju telefona (bez razmaka, +, - i /).
+# Telefon: u bazu i XML idu samo cifre.
 TELEFON_MIN_CIFARA = 6
 TELEFON_MAX_CIFARA = 15
-
-# Znakovi koje korisnik sme da otkuca u polje telefona radi lakšeg unosa.
-# Pri snimanju se zadržavaju samo cifre.
 TELEFON_DOZVOLJENI_ZNAKOVI = "0123456789 +-/"
 
 
-def telefon_cifre(telefon: str) -> str:
-    """Vraća samo cifre iz unetog broja telefona.
+# ---------------------------------------------------------------------------
+# Pojedinačne provere
+# ---------------------------------------------------------------------------
+def validan_jmbg(jmbg: str) -> bool:
+    """Proverava JMBG (13 cifara, ispravan datum rođenja i kontrolna cifra).
 
-    Uklanja razmake, ``+``, ``-``, ``/`` i svaki drugi znak, tako da se u bazu
-    nikada ne upiše slovo ili separator.
-
-    Args:
-        telefon: Sirov sadržaj polja za telefon.
-
-    Returns:
-        String sa samo ASCII ciframa (može biti prazan).
+    Za bilo šta što nije 13 cifara vraća False (ranije je bacao izuzetak koji
+    niko nije hvatao, pa je čuvanje podnosioca tiho pucalo).
     """
-    return "".join(c for c in (telefon or "") if c in "0123456789")
+    jmbg = (jmbg or "").strip()
+    if len(jmbg) != 13 or not jmbg.isdigit():
+        return False
+
+    dan = int(jmbg[0:2])
+    mesec = int(jmbg[2:4])
+    godina3 = int(jmbg[4:7])
+    # 9xx -> 1900-te, 0xx -> 2000-te
+    godina = 1000 + godina3 if godina3 >= 800 else 2000 + godina3
+    try:
+        datetime.date(godina, mesec, dan)
+    except ValueError:
+        return False
+
+    tezine = [7, 6, 5, 4, 3, 2, 7, 6, 5, 4, 3, 2]
+    zbir = sum(int(c) * t for c, t in zip(jmbg[:12], tezine))
+    kontrolna = 11 - (zbir % 11)
+    if kontrolna > 9:
+        kontrolna = 0
+    return kontrolna == int(jmbg[12])
+
+
+def validan_pib(pib: str) -> bool:
+    """Proverava PIB (9 cifara, kontrolna cifra po ISO 7064 MOD 11,10)."""
+    pib = (pib or "").strip()
+    if len(pib) != 9 or not pib.isdigit():
+        return False
+    ostatak = 10
+    for c in pib[:8]:
+        ostatak = (ostatak + int(c)) % 10
+        if ostatak == 0:
+            ostatak = 10
+        ostatak = (ostatak * 2) % 11
+    kontrolna = (11 - ostatak) % 10
+    return kontrolna == int(pib[8])
+
+
+def validan_ebs(ebs: str) -> bool:
+    """EBS: 9 cifara (kontrolni algoritam nije javno definisan)."""
+    ebs = (ebs or "").strip()
+    return len(ebs) == 9 and ebs.isdigit()
+
+
+def validan_email(email: str) -> bool:
+    """Proverava e-poštu po šablonu iz zvanične šeme."""
+    email = (email or "").strip()
+    return 3 <= len(email) <= MAX_EMAIL and EMAIL_SABLON.fullmatch(email) is not None
+
+
+def telefon_cifre(telefon: Any) -> str:
+    """Vraća samo cifre iz unetog broja telefona."""
+    return "".join(c for c in str(telefon or "") if c in "0123456789")
 
 
 def telefon_greska(telefon: str) -> Optional[str]:
-    """Vraća poruku o grešci za broj telefona, ili None ako je ispravan.
-
-    Args:
-        telefon: Sirov sadržaj polja za telefon.
-
-    Returns:
-        Poruka o grešci ako telefon nema cifara ili ih ima izvan opsega
-        ``TELEFON_MIN_CIFARA``-``TELEFON_MAX_CIFARA``, inače None.
-    """
+    """Poruka o grešci za broj telefona, ili None ako je ispravan."""
     cifre = telefon_cifre(telefon)
     if not cifre:
-        return "Broj telefona mora sadržati cifre!"
-    if len(cifre) < TELEFON_MIN_CIFARA or len(cifre) > TELEFON_MAX_CIFARA:
-        return ("Broj telefona mora imati između %d i %d cifara.\n"
-                "Uneto: %d cifara (%s)"
-                % (TELEFON_MIN_CIFARA, TELEFON_MAX_CIFARA, len(cifre), telefon))
+        return "Broj telefona mora sadržati cifre."
+    if not TELEFON_MIN_CIFARA <= len(cifre) <= TELEFON_MAX_CIFARA:
+        return ("Broj telefona mora imati između %d i %d cifara (uneto: %d)."
+                % (TELEFON_MIN_CIFARA, TELEFON_MAX_CIFARA, len(cifre)))
     return None
 
 
+def parsiraj_datum(tekst: str) -> Optional[datetime.date]:
+    """Pretvara datum iz bilo kog podržanog formata u ``date``.
+
+    Podržano: ``DD/MM/YYYY``, ``DDMMYYYY``, ``DD.MM.YYYY``, ``DD.MM.YYYY.``, ``YYYY-MM-DD``.
+    Vraća None za nemoguć datum (npr. 31/02/2026) ili nepoznat format.
+    """
+    t = (tekst or "").strip().rstrip(".")
+    if len(t) == 8 and t.isdigit():
+        t = "%s/%s/%s" % (t[:2], t[2:4], t[4:])   # 01052025 -> 01/05/2025
+    for fmt in ("%d/%m/%Y", "%d.%m.%Y", "%Y-%m-%d"):
+        try:
+            return datetime.datetime.strptime(t, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def datum_u_iso(tekst: str) -> Optional[str]:
+    """Datum u ISO formatu (YYYY-MM-DD) ili None ako nije ispravan."""
+    d = parsiraj_datum(tekst)
+    return d.isoformat() if d else None
+
+
+def datum_za_prikaz(iso: str) -> str:
+    """ISO datum -> DD/MM/YYYY (za prikaz). Neispravan datum se vraća kakav je."""
+    d = parsiraj_datum(iso)
+    return d.strftime("%d/%m/%Y") if d else (iso or "")
+
+
 def konvertuj_datum(t: str) -> str:
-    """Konvertuje datum između ISO (YYYY-MM-DD) i display (DD/MM/YYYY) formata.
-
-    Args:
-        t: Datum u ISO formatu (YYYY-MM-DD) ili display formatu (DD/MM/YYYY)
-
-    Returns:
-        Datum u drugom formatu (ISO ako je unet display, display ako je unet ISO)
+    """Zadržano radi kompatibilnosti: ISO <-> DD/MM/YYYY, uz proveru datuma.
 
     Raises:
-        ValueError: ako format nije prepoznat
+        ValueError: ako datum nije ispravan.
     """
-    t = t.strip()
-
-    # ISO format: YYYY-MM-DD
-    if len(t) == 10 and t[4] == '-' and t[7] == '-':
-        return f"{t[8:10]}/{t[5:7]}/{t[0:4]}"
-
-    # Display format: DD/MM/YYYY -> ISO (YYYY-MM-DD)
-    if len(t) == 10 and t[2] == '/' and t[5] == '/':
-        return f"{t[6:10]}-{t[3:5]}-{t[0:2]}"
-
-    raise ValueError(f"Nepoznat format datuma: {t}")
+    d = parsiraj_datum(t)
+    if d is None:
+        raise ValueError("Neispravan datum: %s" % t)
+    if "-" in t:
+        return d.strftime("%d/%m/%Y")
+    return d.isoformat()
 
 
-_xsd_schema_cache: Optional[etree.XMLSchema] = None
+# ---------------------------------------------------------------------------
+# Provera celog unosa i podnosioca
+# ---------------------------------------------------------------------------
+def _tekst(podaci: Dict[str, Any], kljuc: str) -> str:
+    v = podaci.get(kljuc)
+    return "" if v is None else str(v).strip()
 
 
-def get_xsd_schema() -> Optional[etree.XMLSchema]:
-    """Učitava XSD šemu iz ugrađenog sadržaja (keširano).
+def proveri_unos(podaci: Dict[str, Any], godina: Optional[str] = None
+                 ) -> Tuple[List[str], List[str]]:
+    """Proverava jedan unos prometa po pravilima zvanične šeme.
+
+    Args:
+        podaci: Rečnik unosa (ključevi kao u bazi; datumi u ISO formatu).
+        godina: Ako je zadata, oba datuma moraju biti u toj godini.
 
     Returns:
-        XMLSchema objekat ili None ako učitavanje ne uspe
+        (greske, upozorenja)
     """
-    global _xsd_schema_cache
-    if _xsd_schema_cache is not None:
-        return _xsd_schema_cache
+    greske: List[str] = []
+    upozorenja: List[str] = []
+
+    vrsta = _tekst(podaci, "vrsta_prometa")
+    if vrsta not in VRSTE_PROMETA:
+        greske.append("Vrsta prometa mora biti 1 ili 2 (uneto: „%s“)." % vrsta)
+
+    vrsta_id = _tekst(podaci, "vrsta_identifikatora")
+    ident = _tekst(podaci, "identifikator")
+    if vrsta_id not in VRSTE_IDENTIFIKATORA:
+        greske.append("Vrsta identifikatora mora biti JMBG, PIB ili EBS.")
+    else:
+        naziv = VRSTE_IDENTIFIKATORA[vrsta_id]
+        duzina = DUZINA_IDENTIFIKATORA[vrsta_id]
+        if not ident.isdigit() or len(ident) != duzina:
+            greske.append("%s mora imati tačno %d cifara (uneto: „%s“)." % (naziv, duzina, ident))
+        elif vrsta_id == "1" and not validan_jmbg(ident):
+            upozorenja.append("JMBG %s ne prolazi proveru (datum rođenja ili kontrolna cifra)." % ident)
+        elif vrsta_id == "0" and not validan_pib(ident):
+            upozorenja.append("PIB %s ne prolazi proveru kontrolne cifre." % ident)
+
+    for kljuc, naziv in (("ime_naziv", "Ime i prezime / naziv"),
+                         ("opstina", "Opština"), ("adresa", "Adresa")):
+        v = _tekst(podaci, kljuc)
+        if not v:
+            greske.append("%s je obavezno polje." % naziv)
+        elif len(v) > MAX_STRING:
+            greske.append("%s može imati najviše %d znakova (uneto %d)." % (naziv, MAX_STRING, len(v)))
+
+    email = _tekst(podaci, "email_osobe")
+    if email and not validan_email(email):
+        greske.append("E-pošta „%s“ nije ispravna (polje nije obavezno — ostavite ga prazno "
+                      "ili unesite ispravnu adresu, bez naših slova i razmaka)." % email)
+
+    tel_greska = telefon_greska(_tekst(podaci, "telefon"))
+    if tel_greska:
+        greske.append(tel_greska)
+
+    if len(_tekst(podaci, "broj_gazdinstva")) > MAX_STRING:
+        greske.append("Broj gazdinstva može imati najviše %d znakova." % MAX_STRING)
+    if len(_tekst(podaci, "naziv_gazdinstva")) > MAX_NAZIV_GAZDINSTVA:
+        greske.append("Naziv gazdinstva može imati najviše %d znakova." % MAX_NAZIV_GAZDINSTVA)
+
+    d_od = parsiraj_datum(_tekst(podaci, "datum"))
+    d_do = parsiraj_datum(_tekst(podaci, "datum_do"))
+    if d_od is None:
+        greske.append("Datum OD nije ispravan („%s“)." % _tekst(podaci, "datum"))
+    if d_do is None:
+        greske.append("Datum DO nije ispravan („%s“)." % _tekst(podaci, "datum_do"))
+    if d_od and d_do:
+        if d_do < d_od:
+            greske.append("Datum DO ne može biti pre datuma OD.")
+        if godina and (str(d_od.year) != str(godina) or str(d_do.year) != str(godina)):
+            greske.append("Datumi moraju biti u %s. godini (uneto: %s – %s)."
+                          % (godina, d_od.strftime("%d/%m/%Y"), d_do.strftime("%d/%m/%Y")))
+
+    iznos = podaci.get("iznos_prometa")
     try:
-        xsd_root = etree.fromstring(XSD_CONTENT.encode('utf-8'))
-        _xsd_schema_cache = etree.XMLSchema(xsd_root)
-        return _xsd_schema_cache
-    except Exception:
-        return None
+        iznos_int = int(str(iznos).strip())
+        if iznos_int <= 0:
+            raise ValueError
+    except (TypeError, ValueError):
+        greske.append("Iznos prometa mora biti pozitivan ceo broj (uneto: „%s“)." % ("" if iznos is None else iznos))
+
+    return greske, upozorenja
+
+
+def proveri_podnosioca(p: Dict[str, Any]) -> Tuple[List[str], List[str]]:
+    """Proverava podatke o podnosiocu (sva polja su obavezna po šemi)."""
+    greske: List[str] = []
+    upozorenja: List[str] = []
+
+    if not _tekst(p, "naziv"):
+        greske.append("Naziv podnosioca je obavezan.")
+
+    pib_jmbg = _tekst(p, "pib_jmbg")
+    if not (pib_jmbg.isdigit() and len(pib_jmbg) in (9, 13)):
+        greske.append("PIB/JMBG podnosioca mora imati tačno 9 cifara (PIB) ili 13 cifara (JMBG).")
+    elif len(pib_jmbg) == 13 and not validan_jmbg(pib_jmbg):
+        upozorenja.append("JMBG u polju PIB/JMBG (%s) ne prolazi proveru." % pib_jmbg)
+    elif len(pib_jmbg) == 9 and not validan_pib(pib_jmbg):
+        upozorenja.append("PIB podnosioca (%s) ne prolazi proveru kontrolne cifre." % pib_jmbg)
+
+    email = _tekst(p, "email")
+    if not email:
+        greske.append("E-pošta podnosioca je obavezna.")
+    elif not validan_email(email):
+        greske.append("E-pošta podnosioca „%s“ nije ispravna." % email)
+
+    tel_greska = telefon_greska(_tekst(p, "telefon"))
+    if tel_greska:
+        greske.append("Telefon podnosioca: " + tel_greska)
+
+    jmbg = _tekst(p, "jmbg")
+    if not (jmbg.isdigit() and len(jmbg) == 13):
+        greske.append("JMBG podnosioca mora imati tačno 13 cifara.")
+    elif not validan_jmbg(jmbg):
+        upozorenja.append("JMBG podnosioca (%s) ne prolazi proveru." % jmbg)
+
+    return greske, upozorenja
+
+
+# ---------------------------------------------------------------------------
+# Zvanična XSD šema
+# ---------------------------------------------------------------------------
+_xsd_cache: Dict[str, etree.XMLSchema] = {}
+
+
+def get_xsd_schema() -> etree.XMLSchema:
+    """Učitava zvaničnu šemu ``opps.xsd``.
+
+    Raises:
+        FileNotFoundError: ako šema ne postoji (XML se tada NE pravi — bolje
+            nego da se napravi fajl koji portal odbije).
+    """
+    putanja = putanja_xsd()
+    if putanja not in _xsd_cache:
+        if not __import__("os").path.exists(putanja):
+            raise FileNotFoundError(
+                "Nije pronađena zvanična šema opps.xsd.\nOčekivana putanja: %s" % putanja)
+        _xsd_cache[putanja] = etree.XMLSchema(etree.parse(putanja))
+    return _xsd_cache[putanja]
 
 
 def resetuj_xsd_cache() -> None:
-    """Resetuje keš XSD seme (za testove ili ponovno učitavanje)."""
-    global _xsd_schema_cache
-    _xsd_schema_cache = None
+    """Briše keš šeme (za testove)."""
+    _xsd_cache.clear()
