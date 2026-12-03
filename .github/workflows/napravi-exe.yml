@@ -80,9 +80,51 @@ jobs:
             kreiranje_exe_uputstvo.txt
           retention-days: 30
 
+  mac:
+    name: Mac (Apple M čip, arm64)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Instalacija paketa
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "lxml>=4.6" reportlab matplotlib pyinstaller
+
+      - name: Testovi
+        run: python -m unittest discover -s tests -v
+
+      - name: PyInstaller (.app)
+        run: >
+          python -m PyInstaller --noconfirm --clean --windowed --target-arch arm64
+          --name "OPPS Generator" --osx-bundle-identifier rs.opps.generator
+          --add-data "$PWD/opps.xsd:."
+          opps_generator_gui.py
+
+      - name: Samoprovera gotove aplikacije
+        run: |
+          file "dist/OPPS Generator.app/Contents/MacOS/OPPS Generator" | grep -q arm64
+          "dist/OPPS Generator.app/Contents/MacOS/OPPS Generator" --samotest "$PWD/samotest_mac.txt" || { cat samotest_mac.txt; exit 1; }
+          cat samotest_mac.txt
+
+      - name: Pakovanje (zip)
+        run: ditto -c -k --keepParent "dist/OPPS Generator.app" OPPS_Generator_v17_Mac_arm64.zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OPPS_Generator_v17_Mac_arm64
+          path: |
+            OPPS_Generator_v17_Mac_arm64.zip
+            samotest_mac.txt
+          retention-days: 30
+
   release:
     name: GitHub Release
-    needs: exe
+    needs: [exe, mac]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -92,7 +134,7 @@ jobs:
         with:
           path: artefakti
 
-      - name: Napravi Release sa oba .exe
+      - name: Napravi Release (Windows .exe + Mac .app)
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
@@ -100,6 +142,7 @@ jobs:
           mkdir -p izdanje
           cp artefakti/OPPS_Generator_v17_64bit/dist/OPPS_Generator_v17_64bit.exe izdanje/
           cp artefakti/OPPS_Generator_v17_32bit/dist/OPPS_Generator_v17_32bit.exe izdanje/
+          cp artefakti/OPPS_Generator_v17_Mac_arm64/OPPS_Generator_v17_Mac_arm64.zip izdanje/
           cp artefakti/OPPS_Generator_v17_64bit/kreiranje_exe_uputstvo.txt izdanje/
           cat > beleske.md <<'BELESKE'
           ## OPPS Generator — Windows
@@ -113,6 +156,16 @@ jobs:
           - Program pored .exe pravi folder `podaci` (baza, backup, log).
           - Pri prvom pokretanju Windows može da upozori („Windows protected your PC“): More info → Run anyway.
           - Oba .exe su prošla testove i samoproveru na Windows-u pre objavljivanja.
+
+          ## OPPS Generator — Mac (Apple M čip)
+
+          **OPPS_Generator_v17_Mac_arm64.zip** — za Mac sa M1/M2/M3/M4/M5 čipom.
+
+          - Raspakujte (dvoklik na zip) i prevucite **OPPS Generator** u Applications.
+          - Podaci (baza, backup, log) su u **Documents → OPPS Generator**.
+          - Prvo pokretanje: macOS kaže da ne može da proveri aplikaciju. Otvorite
+            System Settings → Privacy & Security → dole „Open Anyway“.
+          - Aplikacija je prošla testove i samoproveru na Mac-u pre objavljivanja.
           BELESKE
           sed -i 's/^          //' beleske.md
           gh release create "$TAG" izdanje/* \

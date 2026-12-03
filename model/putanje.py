@@ -15,8 +15,24 @@ import sys
 _ENV_PODACI = "OPPS_PODACI"
 
 
+def _mac_aplikacija() -> bool:
+    """True kad program radi kao spakovana Mac aplikacija (.app)."""
+    return (getattr(sys, "frozen", False) and sys.platform == "darwin"
+            and ".app/Contents/" in os.path.abspath(sys.executable))
+
+
 def folder_programa() -> str:
-    """Folder u kome je program (.exe ili glavni .py fajl)."""
+    """Folder "programa": tu su ``podaci``, ``prijave`` i eventualna nova ``opps.xsd``.
+
+    - Windows .exe: folder u kome je .exe
+    - Mac aplikacija (.app): ``~/Documents/OPPS Generator`` — aplikacija ne sme
+      da piše u sebe (kvari potpis, a u Applications nema dozvolu za upis)
+    - izvorni kod: folder projekta
+    """
+    if _mac_aplikacija():
+        putanja = os.path.join(os.path.expanduser("~"), "Documents", "OPPS Generator")
+        os.makedirs(putanja, exist_ok=True)
+        return putanja
     if getattr(sys, "frozen", False):
         return os.path.dirname(os.path.abspath(sys.executable))
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
