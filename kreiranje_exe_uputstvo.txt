@@ -59,7 +59,8 @@ Skripta sama:
   - pronađe Python i prijavi da li je 32- ili 64-bitni
   - napravi izolovano okruženje (folder .venv_exe) i instalira pakete
   - pokrene testove — ako neki test ne prođe, .exe se NE pravi
-  - napravi .exe i otvori folder "gotovo" u kome je
+  - napravi .exe, pokrene njegovu SAMOPROVERU (šema, XML, PDF, prozor)
+    i otvori folder "gotovo" u kome je
 
 Ako Windows prikaže "Windows protected your PC": More info → Run anyway
 (skripta je vaša, iz foldera v17).
@@ -147,6 +148,12 @@ Rešenje:  More info → Run anyway (.exe nije digitalno potpisan)
 
 Problem: Program se ne pokreće, nema poruke
 Rešenje:  Pogledajte podaci\opps_generator.log pored .exe
+
+Problem: Niste sigurni da li .exe radi na nekom računaru
+Rešenje:  U cmd-u, u folderu sa .exe:
+              OPPS_Generator_v17_64bit.exe --samotest rezultat.txt
+          pa otvorite rezultat.txt. Prvi red mora biti "SVE U REDU".
+          Samoprovera ne dira vaše podatke.
 
 Problem: Tab "Grafikoni" piše da matplotlib nije instaliran
 Rešenje:  Normalno za 32-bitni .exe. Sve ostalo radi.

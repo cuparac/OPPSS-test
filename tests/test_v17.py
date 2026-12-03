@@ -76,6 +76,15 @@ class TestValidacije(unittest.TestCase):
         self.assertEqual(str(parsiraj_datum("05032026")), "2026-03-05")
         self.assertIsNone(parsiraj_datum("31022026"))
 
+    def test_iznos_sa_razdvajanjem_hiljada(self):
+        from model.validacije import iznos_u_broj
+        self.assertEqual(iznos_u_broj("1.000"), 1000)
+        self.assertEqual(iznos_u_broj("12 345 678"), 12345678)
+        self.assertEqual(iznos_u_broj("15000"), 15000)
+        self.assertIsNone(iznos_u_broj("1000,50"))
+        self.assertIsNone(iznos_u_broj("1.00"))
+        self.assertIsNone(iznos_u_broj("-5"))
+
     def test_email_nije_obavezan_ali_mora_biti_ispravan(self):
         self.assertEqual(proveri_unos(unos(email_osobe=""), "2026")[0], [])
         self.assertTrue(proveri_unos(unos(email_osobe="loš mejl"), "2026")[0])
@@ -211,6 +220,22 @@ class TestUvozCsv(Osnova):
         with open(p, "w", encoding="utf-8") as f:
             f.write(tekst)
         return p
+
+    def test_csv_iz_excela_windows1250(self):
+        fajl = os.path.join(self.tmp, "excel.csv")
+        zaglavlje = ";".join(["vrsta_prometa", "vrsta_identifikatora", "identifikator",
+                              "ime_naziv", "opstina", "adresa", "email_osobe", "telefon",
+                              "broj_gazdinstva", "naziv_gazdinstva", "datum", "datum_do",
+                              "iznos_prometa"])
+        red = "1;1;0101990710008;Đorđe Čučković;Šabac;Žička 5;;0601234567;;;1.5.2026;2.5.2026;1.500"
+        with open(fajl, "w", encoding="cp1250") as f:
+            f.write(zaglavlje + "\n" + red + "\n")
+        redovi = Database.procitaj_csv(fajl)
+        self.assertEqual(redovi[0][1]["ime_naziv"], "Đorđe Čučković")
+        self.db.uvezi_unose(redovi)
+        unos = self.db.ucitaj_ljude()[-1]
+        self.assertEqual(unos["iznos_prometa"], 1500)
+        self.assertEqual(unos["datum"], "2026-05-01")
 
     def test_los_red_nista_ne_uvozi(self):
         p = self._csv("vrsta_prometa;vrsta_identifikatora;identifikator;ime_naziv;opstina;adresa;"

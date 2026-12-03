@@ -10,6 +10,12 @@ Verzija pripremljena za upotrebu kao glavni program za unos. Nastala posle
 pregleda v16, u kome je utvrđeno da XML iz v16 ne prolazi zvaničnu šemu.
 
 ### Posle probe na Mac-u (2026-12-03)
+- **Samoprovera `.exe`** (`--samotest`): proverava spakovanu šemu, XML, PDF i
+  prozor. GitHub build i `NAPRAVI_EXE.bat` je pokreću nad gotovim `.exe`.
+- **CSV iz Excel-a**: čita se i windows-1250 (srpski Excel na Windows-u);
+  iznos `1.000` / `1 000` se prihvata; za JMBG od 12 cifara objašnjenje da je
+  Excel obrisao početnu nulu.
+- `.exe` bez konzole više ne pokušava da piše log na nepostojeći izlaz.
 - **`NAPRAVI_EXE.bat`** — .exe za Windows jednim dvoklikom (32- ili 64-bitni,
   prema instaliranom Pythonu); uputstvo za .exe prepravljeno.
 - Dugmad na dnu glavnog prozora i prozora sa greškama više ne ispadaju van

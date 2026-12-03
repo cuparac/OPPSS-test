@@ -66,12 +66,23 @@ if errorlevel 1 (
 )
 
 echo.
-echo === 5/5 Pravim exe ===
+echo === 5/5 Pravim i proveravam exe ===
 "%VPY%" -m PyInstaller --noconfirm --clean --onefile --windowed ^
     --name "OPPS_Generator_v17_%BITA%bit" ^
     --add-data "opps.xsd;." ^
     opps_generator_gui.py
 if errorlevel 1 goto :greska
+
+echo.
+echo === Samoprovera gotovog exe ===
+"dist\OPPS_Generator_v17_%BITA%bit.exe" --samotest "%CD%\samotest.txt"
+if errorlevel 1 (
+    type "samotest.txt"
+    echo.
+    echo GRESKA: samoprovera exe nije prosla. Posaljite snimak ovog prozora.
+    goto :kraj
+)
+type "samotest.txt"
 
 if not exist "gotovo" mkdir "gotovo"
 copy /y "dist\OPPS_Generator_v17_%BITA%bit.exe" "gotovo\" >nul

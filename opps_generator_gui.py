@@ -5,12 +5,21 @@ from __future__ import annotations
 import logging
 import sys
 
+if "--samotest" in sys.argv:
+    # Samoprovera spakovanog .exe (koristi je GitHub build) — radi u
+    # privremenom folderu i ne dira podatke pored programa.
+    import samotest
+    sys.exit(samotest.pokreni(samotest.putanja_izlaza(sys.argv)))
+
 from model.putanje import putanja_loga
 
+_handleri: list = [logging.FileHandler(putanja_loga(), encoding="utf-8")]
+if sys.stderr:  # .exe bez konzole (--windowed) nema stderr
+    _handleri.append(logging.StreamHandler())
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(levelname)s - %(name)s - %(message)s",
-    handlers=[logging.FileHandler(putanja_loga(), encoding="utf-8"), logging.StreamHandler()],
+    handlers=_handleri,
 )
 
 

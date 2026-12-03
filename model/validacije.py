@@ -122,6 +122,24 @@ def telefon_greska(telefon: str) -> Optional[str]:
     return None
 
 
+_HILJADE = re.compile(r"^\d{1,3}([. ]\d{3})+$")
+
+
+def iznos_u_broj(vrednost: Any) -> Optional[int]:
+    """Iznos kao ceo broj ili None.
+
+    Prihvata i zapis sa razdvajanjem hiljada kako ga snima Excel:
+    ``1.000``, ``1 000``, ``12.345.678`` (tačka/razmak + tačno tri cifre).
+    Decimale (``1000,50``) se NE prihvataju — iznos mora biti ceo broj.
+    """
+    t = "" if vrednost is None else str(vrednost).strip().replace("\u00a0", " ")
+    if _HILJADE.match(t):
+        t = t.replace(".", "").replace(" ", "")
+    if not t.isdigit():
+        return None
+    return int(t)
+
+
 def parsiraj_datum(tekst: str) -> Optional[datetime.date]:
     """Pretvara datum iz bilo kog podržanog formata u ``date``.
 
@@ -199,7 +217,10 @@ def proveri_unos(podaci: Dict[str, Any], godina: Optional[str] = None
         naziv = VRSTE_IDENTIFIKATORA[vrsta_id]
         duzina = DUZINA_IDENTIFIKATORA[vrsta_id]
         if not ident.isdigit() or len(ident) != duzina:
-            greske.append("%s mora imati tačno %d cifara (uneto: „%s“)." % (naziv, duzina, ident))
+            poruka = "%s mora imati tačno %d cifara (uneto: „%s“)." % (naziv, duzina, ident)
+            if vrsta_id == "1" and ident.isdigit() and len(ident) == 12:
+                poruka += " Verovatno je Excel obrisao nulu na početku — u Excel-u kolonu formatirajte kao Text."
+            greske.append(poruka)
         elif vrsta_id == "1" and not validan_jmbg(ident):
             upozorenja.append("JMBG %s ne prolazi proveru (datum rođenja ili kontrolna cifra)." % ident)
         elif vrsta_id == "0" and not validan_pib(ident):
@@ -241,11 +262,8 @@ def proveri_unos(podaci: Dict[str, Any], godina: Optional[str] = None
                           % (godina, d_od.strftime("%d/%m/%Y"), d_do.strftime("%d/%m/%Y")))
 
     iznos = podaci.get("iznos_prometa")
-    try:
-        iznos_int = int(str(iznos).strip())
-        if iznos_int <= 0:
-            raise ValueError
-    except (TypeError, ValueError):
+    iznos_int = iznos_u_broj(iznos)
+    if not iznos_int:
         greske.append("Iznos prometa mora biti pozitivan ceo broj (uneto: „%s“)." % ("" if iznos is None else iznos))
 
     return greske, upozorenja

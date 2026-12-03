@@ -50,18 +50,27 @@ jobs:
           --add-data "opps.xsd;."
           opps_generator_gui.py
 
-      - name: Provera da exe postoji
+      - name: Samoprovera gotovog exe (na Windows-u)
         shell: pwsh
         run: |
           $f = "dist/OPPS_Generator_v17_${{ matrix.bita }}bit.exe"
           if (-not (Test-Path $f)) { throw "Nema $f" }
           "{0:N1} MB" -f ((Get-Item $f).Length / 1MB)
+          # exe se pokreće iz praznog foldera, da šemu mora da nađe u sebi
+          New-Item -ItemType Directory -Force prazan | Out-Null
+          Copy-Item $f prazan/opps.exe
+          $rez = Join-Path $PWD "samotest.txt"
+          $p = Start-Process -FilePath "prazan/opps.exe" -ArgumentList "--samotest", "`"$rez`"" -Wait -PassThru
+          if (Test-Path $rez) { Get-Content $rez -Encoding utf8 } else { "Nema fajla sa rezultatom" }
+          if ($p.ExitCode -ne 0) { throw "Samoprovera exe nije prosla (kod $($p.ExitCode))" }
+          if (Test-Path prazan/podaci) { throw "Samoprovera je napravila folder podaci pored exe" }
 
       - uses: actions/upload-artifact@v7
         with:
           name: OPPS_Generator_v17_${{ matrix.bita }}bit
           path: |
             dist/OPPS_Generator_v17_${{ matrix.bita }}bit.exe
+            samotest.txt
             README.md
             kreiranje_exe_uputstvo.txt
           retention-days: 30

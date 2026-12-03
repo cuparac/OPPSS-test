@@ -24,7 +24,7 @@ from contextlib import contextmanager
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from .putanje import folder_backupa, putanja_baze
-from .validacije import datum_u_iso, proveri_unos, telefon_cifre
+from .validacije import datum_u_iso, iznos_u_broj, proveri_unos, telefon_cifre
 
 logger = logging.getLogger(__name__)
 
@@ -61,10 +61,9 @@ def normalizuj_unos(podaci: Dict[str, Any]) -> Dict[str, Any]:
         iso = datum_u_iso(r[k])
         if iso:
             r[k] = iso
-    try:
-        r["iznos_prometa"] = int(r["iznos_prometa"])
-    except ValueError:
-        pass
+    broj = iznos_u_broj(r["iznos_prometa"])
+    if broj is not None:
+        r["iznos_prometa"] = broj
     return r
 
 
@@ -529,7 +528,16 @@ class Database:
     @staticmethod
     def procitaj_csv(fajl_putanja: str) -> List[Tuple[str, Dict[str, Any]]]:
         """Čita CSV (separator ; ili ,) u listu (oznaka_reda, podaci)."""
-        with open(fajl_putanja, "r", encoding="utf-8-sig", newline="") as f:
+        # Excel na Windows-u (srpska podešavanja) snima CSV u windows-1250,
+        # a ne u UTF-8 — probaj UTF-8, pa windows-1250.
+        with open(fajl_putanja, "rb") as f:
+            sirovo = f.read()
+        try:
+            sirovo.decode("utf-8-sig")
+            kodiranje = "utf-8-sig"
+        except UnicodeDecodeError:
+            kodiranje = "cp1250"
+        with open(fajl_putanja, "r", encoding=kodiranje, newline="") as f:
             uzorak = f.read(4096)
             f.seek(0)
             delim = ";" if uzorak.count(";") >= uzorak.count(",") else ","

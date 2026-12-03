@@ -184,6 +184,9 @@ obliku `01.03.2026`, `01/03/2026` ili `2026-03-01`. Kolone `email_osobe`,
 > Ako CSV otvaraš u Excel-u, Excel briše vodeće nule iz JMBG-a (npr.
 > `0101990…` postaje `101990…`). Kolonu `identifikator` formatiraj kao
 > **Tekst** pre snimanja.
+>
+> CSV snimljen iz Excel-a se čita i u UTF-8 i u windows-1250 kodiranju
+> (srpski Excel na Windows-u). Iznos može biti i `1.000` ili `1 000`, ali bez decimala.
 
 Izveštaji za štampu: **Datoteka → Izveštaj (HTML)** i **PDF izveštaj**.
 
@@ -243,6 +246,7 @@ v17/
 ├── controller.py           # poslovna logika (Controller, UndoStack)
 ├── opps.xsd                # zvanična šema Poreske uprave
 ├── NAPRAVI_EXE.bat         # pravljenje .exe na Windows-u (dvoklik)
+├── samotest.py             # samoprovera spakovanog .exe (--samotest)
 ├── model/
 │   ├── putanje.py          # folder programa, podaci, backup, log, xsd
 │   ├── database.py         # SQLite: podnosilac, podnosilac_godina, unosi, meta; uvoz; prenos starih baza
