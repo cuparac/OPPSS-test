@@ -1,11 +1,16 @@
 # Pravi OPPS_Generator_v17_64bit.exe i _32bit.exe na Windows-u.
 # Pokreće se na svaki push na granu v17, ili ručno (Actions → Napravi exe → Run workflow).
 # Gotovi .exe fajlovi: Actions → poslednji build → Artifacts (na dnu stranice).
+#
+# RELEASE: kad se pošalje tag verzije (npr. v17.0), posle uspešnog build-a i
+# samoprovere pravi se GitHub Release sa oba .exe za direktno skidanje:
+#     git tag v17.1 && git push origin v17.1
 name: Napravi exe
 
 on:
   push:
     branches: [v17]
+    tags: ["v*.*"]
   workflow_dispatch:
 
 permissions:
@@ -74,3 +79,43 @@ jobs:
             README.md
             kreiranje_exe_uputstvo.txt
           retention-days: 30
+
+  release:
+    name: GitHub Release
+    needs: exe
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: artefakti
+
+      - name: Napravi Release sa oba .exe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p izdanje
+          cp artefakti/OPPS_Generator_v17_64bit/dist/OPPS_Generator_v17_64bit.exe izdanje/
+          cp artefakti/OPPS_Generator_v17_32bit/dist/OPPS_Generator_v17_32bit.exe izdanje/
+          cp artefakti/OPPS_Generator_v17_64bit/kreiranje_exe_uputstvo.txt izdanje/
+          cat > beleske.md <<'BELESKE'
+          ## OPPS Generator — Windows
+
+          | Fajl | Za koga |
+          |---|---|
+          | **OPPS_Generator_v17_64bit.exe** | 64-bitni Windows 10/11 — preporučeno, sve radi |
+          | **OPPS_Generator_v17_32bit.exe** | 32-bitni Windows — sve osim taba „Grafikoni“ |
+
+          - Ne treba instalacija: .exe stavite u npr. `Dokumenti\OPPS\` (NE u Program Files) i pokrenite.
+          - Program pored .exe pravi folder `podaci` (baza, backup, log).
+          - Pri prvom pokretanju Windows može da upozori („Windows protected your PC“): More info → Run anyway.
+          - Oba .exe su prošla testove i samoproveru na Windows-u pre objavljivanja.
+          BELESKE
+          sed -i 's/^          //' beleske.md
+          gh release create "$TAG" izdanje/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "OPPS Generator $TAG" \
+            --notes-file beleske.md

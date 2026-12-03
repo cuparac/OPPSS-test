@@ -59,6 +59,11 @@ python opps_generator_gui.py
 
 ### Windows (.exe)
 
+**Najlakše:** gotov `.exe` se skida direktno sa GitHub-a, strana repozitorijuma
+→ **Releases** (desno) → poslednja verzija → `OPPS_Generator_v17_64bit.exe`
+(ili `_32bit.exe`). Instalacija nije potrebna.
+
+Sam pravljenje `.exe`:
 Na Windows računaru: dvoklik na **`NAPRAVI_EXE.bat`** u folderu v17 (potreban
 je Python 3.13 samo na tom računaru). Nastaje jedan `.exe` koji radi bez
 Pythona. **64-bitni** `.exe` je preporučen; **32-bitni** radi i na 32-bitnom

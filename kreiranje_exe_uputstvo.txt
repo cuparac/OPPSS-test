@@ -8,6 +8,16 @@ Windows računaru BEZ instaliranog Pythona. Zvanična šema opps.xsd je u njemu.
 .exe se pravi NA Windows računaru (na Mac-u ili Linux-u ne može). Python je
 potreban samo na računaru na kome se .exe pravi, ne i tamo gde se koristi.
 
+NAJLAKŠE — BEZ PRAVLJENJA: gotov .exe se skida sa GitHub-a, strana
+repozitorijuma → Releases → poslednja verzija. Novi Release nastaje sam kad
+se pošalje oznaka verzije:
+
+    git tag v17.1
+    git push origin v17.1
+
+GitHub tada napravi oba .exe, pokrene testove i samoproveru, i tek ako sve
+prođe objavi Release.
+
 
 ================================================================================
 1. 32-BITNI ILI 64-BITNI?

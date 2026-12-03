@@ -10,6 +10,8 @@ Verzija pripremljena za upotrebu kao glavni program za unos. Nastala posle
 pregleda v16, u kome je utvrđeno da XML iz v16 ne prolazi zvaničnu šemu.
 
 ### Posle probe na Mac-u (2026-12-03)
+- **GitHub Release:** na oznaku verzije (npr. `v17.0`) GitHub objavi oba `.exe`
+  za direktno skidanje, tek posle testova i samoprovere.
 - **Samoprovera `.exe`** (`--samotest`): proverava spakovanu šemu, XML, PDF i
   prozor. GitHub build i `NAPRAVI_EXE.bat` je pokreću nad gotovim `.exe`.
 - **CSV iz Excel-a**: čita se i windows-1250 (srpski Excel na Windows-u);
