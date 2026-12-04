@@ -4,6 +4,34 @@ Sve značajne izmene OPPSS Generatora su dokumentovane u ovom fajlu.
 
 ---
 
+## [17.7] — 2026-12-05
+
+### Novo
+- **Windows verzija sa instalacijom** (`OPPS_Generator_v17_Setup_….exe`), odvojena od
+  portable verzije koja ostaje kao do sada. Pokreće se znatno brže, ima prečicu u Start
+  meniju, ne traži administratora, a podaci su u `Dokumenti\OPPS Generator` (ostaju i
+  posle deinstalacije). Prenos podataka iz portable verzije: Alat → Prenesi podatke iz
+  portable verzije (ponudi se i sam pri prvom pokretanju).
+- **Automatsko ažuriranje:** kad izađe nova verzija, program pokaže šta je novo i na
+  „Ažuriraj sada“ sam je skine, proveri (SHA-256), napravi backup, zatvori se i pokrene
+  novu. Portable `.exe` zadržava isto ime i mesto, a stari se briše. Pomoć → Proveri i
+  ažuriraj program.
+- **Vraćanje backup-a:** Datoteka → Vrati backup (spisak sa datumom, razlogom i brojem
+  unosa; trenutno stanje se pre toga sačuva).
+- **Pregled po osobi:** Alat → Pregled po osobi — zbir po JMBG-u (ne po imenu, jer više
+  osoba može imati isto ime), broj unosa, prvi/poslednji datum, upozorenje kad je ista
+  osoba upisana pod različitim imenima, svi unosi te osobe, izvoz u Excel.
+- **Program pamti veličinu i položaj prozora i širine kolona tabele.**
+- **Nova ikonica** programa (prozor, .exe, Mac aplikacija, installer).
+
+### Ispravljeno
+- Izmena postojećeg unosa: posle „Sačuvaj“ forma se zatvara (ranije je ostajala otvorena
+  i nova osoba ukucana u nju bi prepisala izmenjeni unos).
+- Novi unos: posle „Sačuvaj“ forma ostaje otvorena, prikaže zelenu potvrdu i kursor je
+  na JMBG-u za sledeću osobu.
+
+---
+
 ## [17.6] — 2026-12-04
 
 ### Novo

@@ -70,6 +70,8 @@ echo === 5/5 Pravim i proveravam exe ===
 "%VPY%" -m PyInstaller --noconfirm --clean --onefile --windowed ^
     --name "OPPS_Generator_v17_%BITA%bit" ^
     --add-data "opps.xsd;." ^
+    --add-data "ikone/ikona.png;." ^
+    --icon "ikone\ikona.ico" ^
     opps_generator_gui.py
 if errorlevel 1 goto :greska
 

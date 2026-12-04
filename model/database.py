@@ -192,6 +192,102 @@ class Database:
                 raise
             return None
 
+    # --- Vraćanje backup-a --------------------------------------------------
+    RAZLOZI_BACKUPA = {
+        "pokretanje": "pri pokretanju", "zatvaranje": "pri zatvaranju",
+        "pre_uvoza": "pre uvoza", "pre_brisanja_svih": "pre brisanja svih unosa",
+        "pre_brisanja_podnosioca": "pre brisanja podnosioca",
+        "pre_prenosa": "pre prenosa starih baza",
+        "pre_preslovljavanja": "pre preslovljavanja", "pre_vracanja": "pre vraćanja backup-a",
+        "pre_azuriranja": "pre ažuriranja programa", "rucno": "ručno",
+    }
+
+    @staticmethod
+    def opis_backupa(putanja: str) -> Dict[str, Any]:
+        """Datum, razlog, broj podnosilaca i unosa u backup fajlu (samo čitanje).
+
+        Baca ``ValueError`` ako fajl nije baza ovog programa.
+        """
+        ime = os.path.basename(putanja)
+        vreme = None
+        razlog = ""
+        delovi = ime[:-3].split("_") if ime.endswith(".db") else []
+        if len(delovi) >= 4 and delovi[0] == "opps":
+            try:
+                vreme = datetime.datetime.strptime(delovi[1] + delovi[2], "%Y%m%d%H%M%S")
+            except ValueError:
+                vreme = None
+            razlog = "_".join(delovi[4:]) if len(delovi) > 4 else ""
+            if razlog and razlog.split("_")[-1].isdigit():
+                razlog = "_".join(razlog.split("_")[:-1])
+        if vreme is None:
+            vreme = datetime.datetime.fromtimestamp(os.path.getmtime(putanja))
+        try:
+            veza = sqlite3.connect("file:%s?mode=ro" % os.path.abspath(putanja), uri=True)
+            try:
+                tabele = {r[0] for r in veza.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'")}
+                if not {"unosi", "podnosilac"} <= tabele:
+                    raise ValueError("Fajl nije baza OPPS Generatora 17 (nema tabele unosi/podnosilac).")
+                podnosilaca = veza.execute("SELECT COUNT(*) FROM podnosilac").fetchone()[0]
+                unosa = veza.execute("SELECT COUNT(*) FROM unosi").fetchone()[0]
+            finally:
+                veza.close()
+        except sqlite3.Error as e:
+            raise ValueError("Fajl nije ispravna baza: %s" % e)
+        return {"putanja": putanja, "vreme": vreme, "razlog": razlog,
+                "razlog_opis": Database.RAZLOZI_BACKUPA.get(razlog, razlog.replace("_", " ")),
+                "velicina": os.path.getsize(putanja), "podnosilaca": podnosilaca, "unosa": unosa}
+
+    def spisak_backupa(self) -> List[Dict[str, Any]]:
+        """Svi backup-ovi (lokalni i u izabranom dodatnom folderu), najnoviji prvi."""
+        from .backup_lokacije import folder_za_backup
+        folderi = [("na računaru", folder_backupa())]
+        dodatni = self.dodatni_backup_folder()
+        if dodatni:
+            folderi.append(("u izabranom folderu", folder_za_backup(dodatni)))
+        spisak = []
+        vidjeni = set()
+        for gde, folder in folderi:
+            for putanja in glob.glob(os.path.join(folder, "opps_*.db")):
+                ime = os.path.basename(putanja)
+                if ime in vidjeni:      # ista kopija i lokalno i u cloud-u
+                    continue
+                vidjeni.add(ime)
+                try:
+                    opis = self.opis_backupa(putanja)
+                except (ValueError, OSError):
+                    continue
+                opis["gde"] = gde
+                spisak.append(opis)
+        spisak.sort(key=lambda o: o["vreme"], reverse=True)
+        return spisak
+
+    def vrati_backup(self, putanja: str) -> Dict[str, Any]:
+        """Zamenjuje sadržaj baze backup-om. Pre toga pravi backup trenutnog stanja.
+
+        Podešavanje backup foldera ostaje kakvo je sada (ne vraća se staro).
+        """
+        opis = self.opis_backupa(putanja)        # proveri pre bilo kakve promene
+        if os.path.abspath(putanja) == os.path.abspath(self._db_file):
+            raise ValueError("Izabran je fajl baze koja je trenutno otvorena.")
+        sacuvaj = {k: self.meta(k, None) for k in ("backup_dodatni_folder", "provera_verzije")}
+        self.backup("pre_vracanja")
+        izvor = sqlite3.connect("file:%s?mode=ro" % os.path.abspath(putanja), uri=True)
+        try:
+            izvor.backup(self.conn)
+        finally:
+            izvor.close()
+        self.kreiraj_tabele()
+        for k, v in sacuvaj.items():
+            if v is not None:
+                self.postavi_meta(k, v)
+        self.podnosilac_id = None
+        self.godina = None
+        self.bilo_izmena = True
+        logger.info("Vraćen backup: %s", putanja)
+        return opis
+
     # --- Dodatni folder za backup (OneDrive, Google Drive, USB...) ---------
     def dodatni_backup_folder(self) -> str:
         """Izabrani folder van računara ('' = samo lokalno)."""
@@ -553,6 +649,55 @@ class Database:
                 return []
             return self.pretraga("datum %s ?" % (">=" if kriterijum == "datum_od" else "<="), [iso])
         return self.pretraga("identifikator LIKE ?", ["%" + vrednost + "%"])
+
+    def pregled_po_osobi(self, sve_godine: bool = False) -> List[Dict[str, Any]]:
+        """Zbir po osobi — osoba je JMBG/PIB/EBS (ime može da se ponavlja kod
+        različitih ljudi, a identifikator je jedinstven).
+
+        Za svaku osobu: identifikator, vrsta identifikatora, ime i opština iz
+        poslednjeg unosa, broj unosa, ukupan iznos, prvi i poslednji datum i
+        ``imena`` (sva različita imena pod istim brojem — više od jednog znači
+        da je negde verovatno greška u kucanju).
+        """
+        if not self.ima_kontekst():
+            return []
+        pid, god = self._kontekst()
+        uslov, par = ("podnosilac_id = ?", [pid]) if sve_godine else (
+            "podnosilac_id = ? AND godina = ?", [pid, god])
+        redovi = self.conn.execute(
+            "SELECT * FROM unosi WHERE %s ORDER BY datum, id" % uslov, par).fetchall()
+        osobe: Dict[str, Dict[str, Any]] = {}
+        for r in redovi:
+            o = osobe.setdefault(r["identifikator"], {
+                "identifikator": r["identifikator"],
+                "vrsta_identifikatora": r["vrsta_identifikatora"],
+                "broj": 0, "iznos": 0, "prvi": r["datum"], "poslednji": r["datum"],
+                "imena": [], "godine": set()})
+            o["broj"] += 1
+            o["iznos"] += int(r["iznos_prometa"] or 0)
+            o["poslednji"] = max(o["poslednji"], r["datum_do"] or r["datum"])
+            o["ime_naziv"] = r["ime_naziv"]      # poslednji unos (po datumu)
+            o["opstina"] = r["opstina"]
+            o["godine"].add(r["godina"])
+            if r["ime_naziv"] not in o["imena"]:
+                o["imena"].append(r["ime_naziv"])
+        rezultat = list(osobe.values())
+        for o in rezultat:
+            o["godine"] = sorted(o["godine"])
+        rezultat.sort(key=lambda o: (-o["iznos"], o["ime_naziv"]))
+        return rezultat
+
+    def unosi_osobe(self, identifikator: str, sve_godine: bool = False) -> List[Dict[str, Any]]:
+        if not self.ima_kontekst():
+            return []
+        pid, god = self._kontekst()
+        if sve_godine:
+            return [dict(r) for r in self.conn.execute(
+                "SELECT * FROM unosi WHERE podnosilac_id = ? AND identifikator = ? "
+                "ORDER BY datum, id", (pid, identifikator))]
+        return [dict(r) for r in self.conn.execute(
+            "SELECT * FROM unosi WHERE podnosilac_id = ? AND godina = ? AND identifikator = ? "
+            "ORDER BY datum, id", (pid, god, identifikator))]
 
     def statistika(self) -> Dict[str, Any]:
         if not self.ima_kontekst():

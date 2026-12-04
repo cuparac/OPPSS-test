@@ -46,6 +46,7 @@ def folder_programa() -> str:
     """Folder "programa": tu su ``podaci``, ``prijave`` i eventualna nova ``opps.xsd``.
 
     - Windows .exe: folder u kome je .exe
+    - Windows instalirana verzija: ``Dokumenti\\OPPS Generator``
     - Mac aplikacija (.app): ``~/Library/Application Support/OPPS Generator``
       — skriveni sistemski folder za podatke aplikacija. U samu aplikaciju se
       ne piše: kvari potpis (macOS je onda ne pokreće) i podaci bi nestali
@@ -59,9 +60,58 @@ def folder_programa() -> str:
             _prenesi_iz_documents(putanja)
         os.makedirs(putanja, exist_ok=True)
         return putanja
+    if instalirana_verzija():
+        putanja = os.path.join(folder_dokumenata(), "OPPS Generator")
+        os.makedirs(putanja, exist_ok=True)
+        return putanja
     if getattr(sys, "frozen", False):
         return os.path.dirname(os.path.abspath(sys.executable))
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+# Installer (Inno Setup) stavlja ovaj fajl pored .exe. Portable .exe ga nema.
+OZNAKA_INSTALACIJE = "instalirano.txt"
+
+
+def folder_exe() -> str:
+    """Folder u kome je pokrenuti program (.exe ili izvorni kod)."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def instalirana_verzija() -> bool:
+    """True za Windows verziju instaliranu preko installer-a.
+
+    Instalirani program je u ``AppData\\Local\\Programs`` i tamo se ne drže
+    podaci (installer pri ažuriranju/deinstalaciji menja taj folder), pa
+    podaci idu u ``Dokumenti\\OPPS Generator``.
+    """
+    return (getattr(sys, "frozen", False) and sys.platform == "win32"
+            and os.path.isfile(os.path.join(folder_exe(), OZNAKA_INSTALACIJE)))
+
+
+def folder_dokumenata() -> str:
+    """Pravi folder „Dokumenti“ (i kad ga je OneDrive premestio)."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            buf = ctypes.create_unicode_buffer(260)
+            # CSIDL_PERSONAL = 5 (Moji dokumenti)
+            if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, buf) == 0 and buf.value:
+                return buf.value
+        except Exception:  # noqa: BLE001
+            pass
+    return os.path.join(os.path.expanduser("~"), "Documents")
+
+
+def putanja_ikone() -> str:
+    """PNG ikonica prozora (spakovana uz program ili iz ``ikone/`` u projektu)."""
+    baza = getattr(sys, "_MEIPASS", None)
+    if baza and os.path.isfile(os.path.join(baza, "ikona.png")):
+        return os.path.join(baza, "ikona.png")
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "ikone", "ikona.png")
 
 
 def folder_podataka() -> str:

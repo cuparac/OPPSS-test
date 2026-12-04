@@ -463,6 +463,148 @@ class TestAzuriranje(unittest.TestCase):
             self.assertIsNone(az.najnovija_verzija())
 
 
+class TestVracanjeIPregled(Osnova):
+    def test_vracanje_backupa(self):
+        self.db.dodaj_osobu(unos())
+        putanja = self.db.backup("rucno")
+        opis = Database.opis_backupa(putanja)
+        self.assertEqual((opis["unosa"], opis["podnosilaca"]), (1, 1))
+        self.db.dodaj_osobu(unos(datum="2026-03-05", datum_do="2026-03-05"))
+        self.assertEqual(self.db.broj_unosa(), 2)
+        self.db.vrati_backup(putanja)
+        self.db.postavi_kontekst(*self.db.poslednji_izbor())
+        self.assertEqual(self.db.broj_unosa(), 1)
+        # pre vraćanja je napravljen backup trenutnog stanja (2 unosa)
+        razlozi = [b["razlog"] for b in self.db.spisak_backupa()]
+        self.assertIn("pre_vracanja", razlozi)
+
+    def test_vracanje_odbija_tudji_fajl(self):
+        tudji = os.path.join(self.tmp, "nije_baza.db")
+        sqlite3.connect(tudji).execute("CREATE TABLE x (a)").connection.close()
+        with self.assertRaises(ValueError):
+            self.db.vrati_backup(tudji)
+
+    def test_pregled_po_jmbg_a_ne_po_imenu(self):
+        drugi = "0101985710005"
+        self.db.dodaj_osobu(unos(ime_naziv="Petar Petrović", iznos_prometa="100"))
+        self.db.dodaj_osobu(unos(ime_naziv="Pera Petrović", iznos_prometa="50",
+                                 datum="2026-03-05", datum_do="2026-03-05"))
+        # isto ime, druga osoba (drugi JMBG)
+        self.db.dodaj_osobu(unos(identifikator=drugi, ime_naziv="Petar Petrović",
+                                 iznos_prometa="70"))
+        osobe = {o["identifikator"]: o for o in self.db.pregled_po_osobi()}
+        self.assertEqual(len(osobe), 2)
+        self.assertEqual(osobe[JMBG]["broj"], 2)
+        self.assertAlmostEqual(float(osobe[JMBG]["iznos"]), 150)
+        self.assertEqual(len(osobe[JMBG]["imena"]), 2)      # dva različita zapisa imena
+        self.assertEqual(osobe[drugi]["broj"], 1)
+        self.assertEqual(len(self.db.unosi_osobe(JMBG, False)), 2)
+
+
+def _pisi(putanja, tekst):
+    with open(putanja, "w", encoding="utf-8") as f:
+        f.write(tekst)
+
+
+def _citaj(putanja):
+    with open(putanja, encoding="utf-8") as f:
+        return f.read()
+
+
+class TestAutoAzuriranje(unittest.TestCase):
+    def test_sta_je_novo_bez_tabela(self):
+        from model.azuriranje import sta_je_novo
+        telo = ("## Šta je novo u 17.7\n### Novo\n- **Ikonica** i `x`\n\n"
+                "## OPPS Generator — Windows\n| Fajl |")
+        t = sta_je_novo(telo)
+        self.assertIn("Ikonica i x", t)
+        self.assertNotIn("Fajl", t)
+
+    def test_sume_i_imena(self):
+        from model import azuriranje as a
+        h = "a" * 64
+        self.assertEqual(a.procitaj_sume("%s  OPPS_Generator_v17_64bit.exe\n" % h),
+                         {"OPPS_Generator_v17_64bit.exe": h})
+        self.assertEqual(a.ime_fajla_izdanja("instaliran")[:24], "OPPS_Generator_v17_Setup")
+        self.assertIsNone(a.ime_fajla_izdanja("izvorni"))
+        self.assertEqual(a.vrsta_programa(), "izvorni")
+
+    def test_zamena_exe_isto_ime(self):
+        from model import azuriranje as a
+        tmp = tempfile.mkdtemp()
+        try:
+            trenutni, novi = os.path.join(tmp, "OPPS.exe"), os.path.join(tmp, "OPPS.exe.novi")
+            for f, t in ((trenutni, "staro"), (novi, "novo")):
+                with open(f, "w") as h:
+                    h.write(t)
+            stari = a.zameni_exe(trenutni, novi)
+            with open(trenutni) as h1, open(stari) as h2:
+                self.assertEqual((h1.read(), h2.read()), ("novo", "staro"))
+            self.assertFalse(os.path.exists(novi))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_preuzimanje_proverava_sha(self):
+        import hashlib
+        import io
+        from model import azuriranje as a
+        sadrzaj = b"novi program" * 1000
+
+        class Odg(io.BytesIO):
+            headers = {"Content-Length": str(len(sadrzaj))}
+
+        tmp = tempfile.mkdtemp()
+        try:
+            cilj = os.path.join(tmp, "x.exe")
+            url = a._PREFIKS_PREUZIMANJA + "v1/x.exe"
+            with mock.patch.object(a, "_otvori", lambda u: Odg(sadrzaj)):
+                with self.assertRaises(ValueError):
+                    a.preuzmi(url, cilj, "0" * 64)
+                self.assertFalse(os.path.exists(cilj))
+                with self.assertRaises(ValueError):      # bez sume se ne skida
+                    a.preuzmi(url, cilj, "")
+                a.preuzmi(url, cilj, hashlib.sha256(sadrzaj).hexdigest())
+            with open(cilj, "rb") as h:
+                self.assertEqual(h.read(), sadrzaj)
+            with self.assertRaises(ValueError):
+                a._otvori("https://zlo.example/x.exe")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_mac_skripta_menja_aplikaciju(self):
+        if sys.platform != "darwin":
+            self.skipTest("samo Mac")
+        import subprocess
+        from model import azuriranje as a
+        tmp = tempfile.mkdtemp()
+        try:
+            stara, nova = os.path.join(tmp, "A pp.app"), os.path.join(tmp, "n", "A pp.app")
+            os.makedirs(stara)
+            os.makedirs(nova)
+            _pisi(os.path.join(nova, "v"), "2")
+            skripta = a.mac_skripta(stara, nova, 999999).replace("\nopen ", "\ntrue ")
+            skripta = skripta.replace("open %s; exit 1" % __import__("shlex").quote(stara), "exit 1")
+            subprocess.run(["/bin/sh", "-c", skripta], check=True, timeout=20)
+            self.assertEqual(_citaj(os.path.join(stara, "v")), "2")
+            self.assertFalse(os.path.exists(stara + ".stari"))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_instalirana_verzija_podaci_u_dokumentima(self):
+        from model import putanje
+        tmp = tempfile.mkdtemp()
+        try:
+            open(os.path.join(tmp, putanje.OZNAKA_INSTALACIJE), "w").close()
+            with mock.patch.object(sys, "frozen", True, create=True), \
+                    mock.patch.object(sys, "platform", "win32"), \
+                    mock.patch.object(sys, "executable", os.path.join(tmp, "OPPS Generator.exe")), \
+                    mock.patch.object(putanje, "folder_dokumenata", lambda: tmp):
+                self.assertTrue(putanje.instalirana_verzija())
+                self.assertEqual(putanje.folder_programa(), os.path.join(tmp, "OPPS Generator"))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class TestBackupIPrenos(Osnova):
     def test_cuva_se_vise_backupa(self):
         for _ in range(dbmod.BROJ_BACKUPA + 5):
@@ -677,6 +819,72 @@ class TestForma(unittest.TestCase):
         self.assertIn("Dodaj kao novi", d._dugmad[0].cget("text"))
         d._potvrdi_izbor()
         self.assertEqual(d.rezultat, "dodaj")
+
+    def _dugme(self, win, tekst):
+        stek = [win]
+        while stek:
+            w = stek.pop()
+            if isinstance(w, __import__("tkinter").ttk.Button) and tekst in str(w.cget("text")):
+                return w
+            stek.extend(w.winfo_children())
+        raise AssertionError("nema dugmeta " + tekst)
+
+    def _popuni(self, e, jmbg=JMBG, ime="Marko Marković"):
+        e["identifikator"].insert(0, jmbg)
+        e["ime_naziv"].insert(0, ime)
+        e["opstina"].insert(0, "Novi Sad")
+        e["adresa"].insert(0, "Glavna 1")
+        e["iznos_prometa"].insert(0, "1000")
+        e["telefon"].insert(0, "0601234567")
+
+    def test_dodaj_ostaje_otvoreno_i_vraca_na_jmbg(self):
+        win = self.view.forma_osobe()
+        e = self.view._poslednja_forma
+        self._popuni(e)
+        self.view.update()
+        self._dugme(win, "Sačuvaj").invoke()
+        self.view.update()
+        self.assertEqual(self.db.broj_unosa(), 1)
+        self.assertTrue(win.winfo_exists())
+        self.assertEqual(e["identifikator"].get(), "")
+        self.assertIs(win.focus_get(), e["identifikator"])
+        win.destroy()
+
+    def test_izmena_zatvara_formu(self):
+        self.db.dodaj_osobu(unos())
+        o = self.db.ucitaj_ljude()[0]
+        win = self.view.forma_osobe(o, o["id"])
+        e = self.view._poslednja_forma
+        e["ime_naziv"].delete(0, "end")
+        e["ime_naziv"].insert(0, "Petar Izmenjeni")
+        self._dugme(win, "Sačuvaj").invoke()
+        self.view.update()
+        self.assertFalse(win.winfo_exists())
+        self.assertEqual(self.db.broj_unosa(), 1)
+        self.assertEqual(self.db.ucitaj_ljude()[0]["ime_naziv"], "Petar Izmenjeni")
+
+    def test_raspored_prozora_se_pamti(self):
+        import json
+        self.view.geometry("900x600+30+40")
+        self.view.update()
+        self.view.tree.column(self.view.tree["columns"][0], width=177)
+        self.view.sacuvaj_raspored()
+        self.assertTrue(self.db.meta("prozor_geometrija").startswith("900x600"))
+        sirine = json.loads(self.db.meta("kolone_tabele"))
+        self.assertEqual(sirine[self.view.tree["columns"][0]], 177)
+
+    def test_ikonica_prozora(self):
+        from model.putanje import putanja_ikone
+        self.assertTrue(os.path.isfile(putanja_ikone()))
+        self.assertTrue(hasattr(self.view, "_ikona"))
+
+    def test_prozor_azuriranja_iz_izvornog_koda(self):
+        from view.dialogs import ProzorAzuriranja
+        izd = {"oznaka": "v99.0", "adresa": "https://github.com/x", "beleske": "- novo",
+               "fajlovi": {}}
+        d = ProzorAzuriranja(self.view, self.c, izd, "17.7")
+        self.assertIn("Otvori stranicu", d.dugme.cget("text"))   # izvorni kod se ne menja sam
+        d.destroy()
 
 
 if __name__ == "__main__":

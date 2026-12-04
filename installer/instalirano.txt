@@ -1,0 +1,3 @@
+Ovaj fajl postavlja installer. Po njemu OPPS Generator zna da je instaliran
+i da podatke čuva u Dokumenti\OPPS Generator (a ne pored programa).
+Ne brišite ga.

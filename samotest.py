@@ -108,6 +108,13 @@ def pokreni(izlaz: str) -> int:
             raise AssertionError(azuriranje.poslednja_greska)
         return "preskočeno (%s)" % azuriranje.poslednja_greska
 
+    def ikonica() -> str:
+        from model.putanje import putanja_ikone
+        p = putanja_ikone()
+        if not os.path.isfile(p):
+            raise AssertionError("nema %s" % p)
+        return "%d bajtova" % os.path.getsize(p)
+
     def grafikoni() -> str:
         try:
             import matplotlib  # noqa: F401
@@ -117,6 +124,7 @@ def pokreni(izlaz: str) -> int:
             return "matplotlib NIJE spakovan (tab Grafikoni neće raditi — očekivano za 32-bit)"
 
     korak("Šema opps.xsd", xsd)
+    korak("Ikonica programa", ikonica)
     korak("Baza (sqlite)", baza)
     if "db" in stanje:
         korak("XML prijava (lxml + šema)", xml)

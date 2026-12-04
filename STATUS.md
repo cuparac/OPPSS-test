@@ -3,8 +3,8 @@
 Dnevnik projekta: dokle se stiglo, šta je planirano i šta je odlučeno.
 Ažurira se uz svaku verziju.
 
-**Poslednje ažuriranje:** 04.12.2026.
-**Trenutna verzija:** 17.6 (`model/verzija.py`)
+**Poslednje ažuriranje:** 05.12.2026.
+**Trenutna verzija:** 17.7 (`model/verzija.py`)
 **GitHub:** https://github.com/cuparac/OPPSS-test (javni repo)
 **Glavna grana:** `main` (= v17). Grane `v16` i `v15` ostaju kao istorija.
 **Radni folder na Mac-u:** `~/Desktop/OPPSS/OPPSS-test` (git). Stari folder
@@ -17,9 +17,9 @@ Ažurira se uz svaku verziju.
 | Šta | Gde |
 |---|---|
 | Kod | ovaj repo, grana `main` |
-| Gotovi programi | GitHub → Releases (Windows .exe 64/32-bit, Mac M čip / Intel) |
+| Gotovi programi | GitHub → Releases (Windows installer i portable .exe 64/32/ARM64, Mac M čip / Intel) |
 | Build | `.github/workflows/napravi-exe.yml` (tag `vX.Y` → Release) |
-| Podaci korisnika | Windows: `podaci/` pored .exe · Mac: `~/Library/Application Support/OPPS Generator` · izvorni kod: `podaci/` u projektu |
+| Podaci korisnika | Windows portable: `podaci/` pored .exe · Windows instaliran: `Dokumenti\OPPS Generator` · Mac: `~/Library/Application Support/OPPS Generator` · izvorni kod: `podaci/` u projektu |
 | Testovi | `python -m unittest discover -s tests -v` |
 | Samoprovera spakovanog programa | `program --samotest izlaz.txt` |
 
@@ -68,6 +68,12 @@ Pravi podaci (baza, backup, log) se **nikad** ne šalju na GitHub (`.gitignore`)
 - Ctrl+Z vraća „Obriši sve“
 - posle prepisa po JMBG-u kursor na Datum OD
 
+### 17.7 (05.12.2026)
+- Windows installer (Inno Setup, onedir — brže pokretanje) odvojeno od portable .exe
+- automatsko ažuriranje (SHA-256, backup, isto ime .exe; installer tiho; Mac skripta)
+- vraćanje backup-a, pregled po osobi (JMBG), pamćenje prozora i kolona, nova ikonica
+- forma: novi unos ostaje otvoren (kursor na JMBG), izmena se zatvara
+
 ---
 
 ## Planirano / ideje
@@ -84,6 +90,11 @@ Pravi podaci (baza, backup, log) se **nikad** ne šalju na GitHub (`.gitignore`)
 ## Odluke
 
 - **Autor i vlasnik: Milan Janković, sva prava zadržana** (ranije je README navodio MIT licencu — zamenjeno 17.6).
+
+- **Windows: dve odvojene verzije** — portable (onefile, kao do sada) i installer.
+  Portable je spor pri pokretanju zbog raspakivanja + Defender-a; to se ne može popraviti
+  bez instalacije. Instalirana verzija prepoznaje se po `instalirano.txt` pored .exe.
+- **Ažuriranje ne radi bez SHA-256** (GitHub `digest` ili `SHA256SUMS.txt` u izdanju).
 
 - **Repo ostaje javni**: provera nove verzije i skidanje iz Release-a rade bez prijave.
   Ako repo postane privatan, provera nove verzije prestaje da radi (ćuti).

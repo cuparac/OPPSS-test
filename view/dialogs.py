@@ -1040,3 +1040,370 @@ class ProzorPregledaUvoza(tk.Toplevel):
         izabrani = [s["podaci"] for s, o in zip(self.stavke, self.oznaceno) if o]
         if izabrani and self.uvezi(izabrani):
             self.destroy()
+
+
+class ProzorVracanjaBackupa(tk.Toplevel):
+    """Spisak backup-ova (datum, razlog, broj unosa) i vraćanje jednim klikom."""
+
+    def __init__(self, parent: tk.Widget, controller) -> None:
+        super().__init__(parent)
+        self.controller = controller
+        self.db: Database = controller.db
+        self.title("Vraćanje backup-a")
+        self.geometry("760x460")
+        self.minsize(600, 320)
+        self.transient(parent)
+
+        gore = ttk.Frame(self, padding=(10, 10, 10, 4))
+        gore.pack(fill="x")
+        ttk.Label(gore, text="Izaberite backup koji želite da vratite. Trenutno stanje se pre toga "
+                  "sačuva kao novi backup, pa se i vraćanje može opozvati.",
+                  wraplength=720).pack(anchor="w")
+
+        dole = ttk.Frame(self, padding=10)
+        dole.pack(fill="x", side="bottom")
+        ttk.Button(dole, text="Drugi fajl...", command=self._drugi_fajl).pack(side="left")
+        self.dugme = ttk.Button(dole, text="Vrati izabrani backup", command=self._vrati)
+        self.dugme.pack(side="right")
+        ttk.Button(dole, text="Zatvori", command=self.destroy).pack(side="right", padx=6)
+
+        sredina = ttk.Frame(self, padding=(10, 4))
+        sredina.pack(fill="both", expand=True)
+        kolone = ("vreme", "razlog", "podnosilaca", "unosa", "gde")
+        self.tree = ttk.Treeview(sredina, columns=kolone, show="headings", selectmode="browse")
+        for k, naslov, sirina in (("vreme", "Datum i vreme", 150), ("razlog", "Napravljen", 200),
+                                  ("podnosilaca", "Podnosilaca", 90), ("unosa", "Unosa", 80),
+                                  ("gde", "Gde", 140)):
+            self.tree.heading(k, text=naslov)
+            self.tree.column(k, width=sirina, anchor="e" if k in ("podnosilaca", "unosa") else "w")
+        klizac = ttk.Scrollbar(sredina, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=klizac.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        klizac.pack(side="right", fill="y")
+        self.tree.bind("<Double-1>", lambda e: self._vrati())
+
+        self.backupi = self.db.spisak_backupa()
+        for i, b in enumerate(self.backupi):
+            self.tree.insert("", "end", iid=str(i), values=(
+                b["vreme"].strftime("%d.%m.%Y. %H:%M:%S"), b["razlog_opis"],
+                b["podnosilaca"], b["unosa"], b["gde"]))
+        if self.backupi:
+            self.tree.selection_set("0")
+        else:
+            self.dugme.state(["disabled"])
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.grab_set()
+
+    def _drugi_fajl(self) -> None:
+        from tkinter import filedialog
+        f = filedialog.askopenfilename(parent=self, title="Izaberite backup (.db)",
+                                       filetypes=[("Baza (.db)", "*.db"), ("Svi fajlovi", "*.*")])
+        if f:
+            self._potvrdi_i_vrati(f)
+
+    def _vrati(self) -> None:
+        izbor = self.tree.selection()
+        if izbor:
+            self._potvrdi_i_vrati(self.backupi[int(izbor[0])]["putanja"])
+
+    def _potvrdi_i_vrati(self, putanja: str) -> None:
+        try:
+            opis = self.db.opis_backupa(putanja)
+        except (ValueError, OSError) as e:
+            messagebox.showerror("Vraćanje backup-a", str(e), parent=self)
+            return
+        if not messagebox.askyesno(
+                "Vraćanje backup-a",
+                "Vratiti backup od %s?\n\nU njemu je %d podnosilaca i %d unosa.\n\n"
+                "SVI trenutni podaci biće zamenjeni podacima iz backup-a. Trenutno stanje se "
+                "pre toga čuva kao backup („pre vraćanja backup-a“), pa možete da se vratite."
+                % (opis["vreme"].strftime("%d.%m.%Y. %H:%M"), opis["podnosilaca"], opis["unosa"]),
+                parent=self, icon="warning"):
+            return
+        if self.controller.vrati_backup(putanja):
+            self.destroy()
+
+
+class ProzorPoOsobi(tk.Toplevel):
+    """Pregled po osobi: jedna osoba = jedan JMBG/PIB/EBS (ne ime i prezime)."""
+
+    def __init__(self, parent: tk.Widget, controller) -> None:
+        super().__init__(parent)
+        self.controller = controller
+        self.db: Database = controller.db
+        self.title("Pregled po osobi (po JMBG / PIB / EBS)")
+        self.geometry("980x620")
+        self.minsize(720, 420)
+        self.transient(parent)
+        self.sve_godine = tk.BooleanVar(value=False)
+        self.trazi = tk.StringVar()
+        self.osobe: List[Dict] = []
+        self.sort_kolona, self.sort_obrnuto = "iznos", True
+
+        gore = ttk.Frame(self, padding=(10, 10, 10, 4))
+        gore.pack(fill="x")
+        ttk.Radiobutton(gore, text="godina %s" % self.db.godina, variable=self.sve_godine,
+                        value=False, command=self.osvezi).pack(side="left")
+        ttk.Radiobutton(gore, text="sve godine", variable=self.sve_godine, value=True,
+                        command=self.osvezi).pack(side="left", padx=8)
+        ttk.Label(gore, text="   Traži (JMBG ili ime):").pack(side="left")
+        polje = ttk.Entry(gore, textvariable=self.trazi, width=28)
+        polje.pack(side="left", padx=4)
+        self.trazi.trace_add("write", lambda *a: self._prikazi())
+        self.zbir = ttk.Label(gore, text="")
+        self.zbir.pack(side="right")
+
+        dole = ttk.Frame(self, padding=10)
+        dole.pack(fill="x", side="bottom")
+        ttk.Button(dole, text="Izvoz u Excel...", command=self._izvoz).pack(side="left")
+        ttk.Button(dole, text="Zatvori", command=self.destroy).pack(side="right")
+
+        podela = ttk.PanedWindow(self, orient="vertical")
+        podela.pack(fill="both", expand=True, padx=10, pady=4)
+
+        gornji = ttk.Frame(podela)
+        kolone = ("identifikator", "ime", "opstina", "broj", "iznos", "prvi", "poslednji", "napomena")
+        self.tree = ttk.Treeview(gornji, columns=kolone, show="headings", selectmode="browse")
+        for k, naslov, sirina, poravnaj in (
+                ("identifikator", "JMBG / PIB / EBS", 120, "w"), ("ime", "Ime / naziv", 190, "w"),
+                ("opstina", "Opština", 110, "w"), ("broj", "Unosa", 60, "e"),
+                ("iznos", "Ukupno RSD", 100, "e"), ("prvi", "Prvi datum", 85, "w"),
+                ("poslednji", "Poslednji", 85, "w"), ("napomena", "Napomena", 200, "w")):
+            self.tree.heading(k, text=naslov, command=lambda k=k: self._sortiraj(k))
+            self.tree.column(k, width=sirina, anchor=poravnaj, stretch=k in ("ime", "napomena"))
+        self.tree.tag_configure("pazi", background="#fff1c2", foreground="#000000")
+        k1 = ttk.Scrollbar(gornji, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=k1.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        k1.pack(side="right", fill="y")
+        podela.add(gornji, weight=3)
+
+        donji = ttk.Frame(podela)
+        self.naslov_unosa = ttk.Label(donji, text="Izaberite osobu da vidite njene unose.",
+                                      foreground="gray")
+        self.naslov_unosa.pack(anchor="w", pady=(4, 2))
+        k2kolone = ("godina", "datum", "datum_do", "vrsta", "ime", "adresa", "iznos")
+        self.unosi = ttk.Treeview(donji, columns=k2kolone, show="headings", height=6)
+        for k, naslov, sirina in (("godina", "Godina", 60), ("datum", "Datum OD", 85),
+                                  ("datum_do", "Datum DO", 85), ("vrsta", "Vrsta", 150),
+                                  ("ime", "Ime / naziv", 180), ("adresa", "Adresa", 180),
+                                  ("iznos", "Iznos", 90)):
+            self.unosi.heading(k, text=naslov)
+            self.unosi.column(k, width=sirina, anchor="e" if k == "iznos" else "w")
+        k2 = ttk.Scrollbar(donji, orient="vertical", command=self.unosi.yview)
+        self.unosi.configure(yscrollcommand=k2.set)
+        self.unosi.pack(side="left", fill="both", expand=True)
+        k2.pack(side="right", fill="y")
+        podela.add(donji, weight=2)
+
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self._prikazi_unose())
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.osvezi()
+        polje.focus_set()
+
+    @staticmethod
+    def _fmt(n: int) -> str:
+        return format(int(n or 0), ",").replace(",", ".")
+
+    def osvezi(self) -> None:
+        self.osobe = self.db.pregled_po_osobi(self.sve_godine.get())
+        self._prikazi()
+
+    def _vidljive(self) -> List[Dict]:
+        from model.pismo import kljuc_pretrage
+        t = kljuc_pretrage(self.trazi.get())
+        if not t:
+            return self.osobe
+        return [o for o in self.osobe if t in o["identifikator"]
+                or any(t in kljuc_pretrage(i) for i in o["imena"])]
+
+    def _prikazi(self) -> None:
+        osobe = self._vidljive()
+        kljucevi = {"identifikator": lambda o: o["identifikator"],
+                    "ime": lambda o: o["ime_naziv"].casefold(),
+                    "opstina": lambda o: (o["opstina"] or "").casefold(),
+                    "broj": lambda o: o["broj"], "iznos": lambda o: o["iznos"],
+                    "prvi": lambda o: o["prvi"], "poslednji": lambda o: o["poslednji"],
+                    "napomena": lambda o: len(o["imena"])}
+        osobe = sorted(osobe, key=kljucevi[self.sort_kolona], reverse=self.sort_obrnuto)
+        self.tree.delete(*self.tree.get_children())
+        for o in osobe:
+            napomena = ("različita imena: " + ", ".join(o["imena"])) if len(o["imena"]) > 1 else ""
+            self.tree.insert("", "end", iid=o["identifikator"], tags=("pazi",) if napomena else (),
+                             values=(o["identifikator"], o["ime_naziv"], o["opstina"], o["broj"],
+                                     self._fmt(o["iznos"]), datum_za_prikaz(o["prvi"]),
+                                     datum_za_prikaz(o["poslednji"]), napomena))
+        self.zbir.config(text="Osoba: %d   Unosa: %d   Ukupno: %s RSD" % (
+            len(osobe), sum(o["broj"] for o in osobe), self._fmt(sum(o["iznos"] for o in osobe))))
+        self.unosi.delete(*self.unosi.get_children())
+
+    def _sortiraj(self, kolona: str) -> None:
+        if self.sort_kolona == kolona:
+            self.sort_obrnuto = not self.sort_obrnuto
+        else:
+            self.sort_kolona, self.sort_obrnuto = kolona, kolona in ("broj", "iznos")
+        self._prikazi()
+
+    def _prikazi_unose(self) -> None:
+        izbor = self.tree.selection()
+        self.unosi.delete(*self.unosi.get_children())
+        if not izbor:
+            return
+        redovi = self.db.unosi_osobe(izbor[0], self.sve_godine.get())
+        self.naslov_unosa.config(text="Unosi za %s (%d):" % (izbor[0], len(redovi)),
+                                 foreground="")
+        for r in redovi:
+            self.unosi.insert("", "end", values=(
+                r["godina"], datum_za_prikaz(r["datum"]), datum_za_prikaz(r["datum_do"]),
+                VRSTE_PROMETA.get(str(r["vrsta_prometa"]), r["vrsta_prometa"]),
+                r["ime_naziv"], r["adresa"], self._fmt(r["iznos_prometa"])))
+
+    def _izvoz(self) -> None:
+        from tkinter import filedialog
+        from model.excel import izvezi_pregled_osoba
+        f = filedialog.asksaveasfilename(
+            parent=self, defaultextension=".xlsx",
+            initialfile="OPPS_po_osobi_%s.xlsx" % ("sve_godine" if self.sve_godine.get()
+                                                   else self.db.godina),
+            filetypes=[("Excel fajlovi", "*.xlsx")])
+        if not f:
+            return
+        try:
+            n = izvezi_pregled_osoba(self._vidljive(), f)
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror("Izvoz", "Izvoz nije uspeo:\n%s" % e, parent=self)
+            return
+        messagebox.showinfo("Izvoz", "Izvezeno %d osoba u:\n%s" % (n, f), parent=self)
+
+
+class ProzorAzuriranja(tk.Toplevel):
+    """Nova verzija: šta je novo, „Ažuriraj sada“ / „Kasnije“, traka napretka."""
+
+    def __init__(self, parent: tk.Widget, controller, izdanje: Dict, trenutna: str) -> None:
+        from model import azuriranje
+        super().__init__(parent)
+        self.controller = controller
+        self.izdanje = izdanje
+        self.vrsta = azuriranje.vrsta_programa()
+        self.ime = azuriranje.ime_fajla_izdanja(self.vrsta)
+        self._otkazano = False
+        self._radi = False
+        self.title("Nova verzija programa")
+        self.geometry("620x460")
+        self.minsize(480, 320)
+        self.transient(parent)
+
+        gore = ttk.Frame(self, padding=(14, 12, 14, 4))
+        gore.pack(fill="x")
+        ttk.Label(gore, text="Dostupna je nova verzija: %s" % izdanje["oznaka"].lstrip("v"),
+                  font=("TkDefaultFont", 13, "bold")).pack(anchor="w")
+        ttk.Label(gore, text="Vi imate %s. Podaci ostaju gde jesu; pre ažuriranja se pravi backup."
+                  % trenutna, wraplength=580).pack(anchor="w", pady=(2, 0))
+
+        dole = ttk.Frame(self, padding=(14, 6, 14, 12))
+        dole.pack(fill="x", side="bottom")
+        self.napredak = ttk.Progressbar(dole, mode="determinate", maximum=100)
+        self.poruka = ttk.Label(dole, text="")
+        self.dugme_kasnije = ttk.Button(dole, text="Kasnije", command=self._kasnije)
+        self.dugme_kasnije.pack(side="right")
+        fajl = izdanje["fajlovi"].get(self.ime or "")
+        self.razlog_rucno = None
+        if not fajl:
+            self.razlog_rucno = ("Ova verzija programa se ne ažurira sama (pokrenuta je iz "
+                                 "izvornog koda)." if self.vrsta == "izvorni" else
+                                 "U izdanju nema fajla %s." % self.ime)
+        else:
+            self.razlog_rucno = azuriranje.moze_da_pise(self.vrsta)
+        if self.razlog_rucno:
+            self.dugme = ttk.Button(dole, text="Otvori stranicu za preuzimanje",
+                                    command=self._stranica)
+        else:
+            self.dugme = ttk.Button(dole, text="Ažuriraj sada", command=self._azuriraj)
+        self.dugme.pack(side="right", padx=6)
+
+        sredina = ttk.LabelFrame(self, text="Šta je novo", padding=6)
+        sredina.pack(fill="both", expand=True, padx=14, pady=4)
+        tekst = tk.Text(sredina, wrap="word", height=10, relief="flat",
+                        font=("TkDefaultFont", 11))
+        klizac = ttk.Scrollbar(sredina, orient="vertical", command=tekst.yview)
+        tekst.configure(yscrollcommand=klizac.set)
+        klizac.pack(side="right", fill="y")
+        tekst.pack(side="left", fill="both", expand=True)
+        tekst.insert("1.0", izdanje.get("beleske") or "(bez opisa)")
+        if self.razlog_rucno:
+            tekst.insert("1.0", self.razlog_rucno + "\n\n")
+        tekst.configure(state="disabled")
+
+        self.protocol("WM_DELETE_WINDOW", self._kasnije)
+        self.bind("<Escape>", lambda e: self._kasnije())
+        self.grab_set()
+
+    def _stranica(self) -> None:
+        import webbrowser
+        webbrowser.open(self.izdanje["adresa"])
+        self.destroy()
+
+    def _kasnije(self) -> None:
+        if self._radi:
+            self._otkazano = True
+            self.poruka.configure(text="Otkazujem...")
+            return
+        self.destroy()
+
+    def _azuriraj(self) -> None:
+        import os
+        import threading
+        from model import azuriranje
+        self._radi = True
+        self.dugme.state(["disabled"])
+        self.dugme_kasnije.configure(text="Otkaži")
+        self.napredak.pack(side="left", fill="x", expand=True, padx=(0, 10))
+        self.poruka.pack(side="bottom", anchor="w", before=self.napredak)
+        self.poruka.configure(text="Preuzimam %s..." % self.ime)
+        stanje: Dict = {"skinuto": 0, "ukupno": 0}
+        fajl = self.izdanje["fajlovi"][self.ime]
+
+        def posao() -> None:
+            try:
+                sha = azuriranje.ocekivani_sha256(self.izdanje, self.ime)
+                folder = azuriranje.folder_za_preuzimanje(self.vrsta)
+                odrediste = os.path.join(folder, self.ime + ".novi") if self.vrsta == "portable" \
+                    else os.path.join(folder, self.ime)
+                azuriranje.preuzmi(
+                    fajl["url"], odrediste, sha, fajl.get("velicina", 0),
+                    napredak=lambda s, u: stanje.update(skinuto=s, ukupno=u),
+                    otkazano=lambda: self._otkazano)
+                stanje["putanja"] = odrediste
+            except Exception as e:  # noqa: BLE001
+                stanje["greska"] = e
+            stanje["gotovo"] = True
+
+        threading.Thread(target=posao, daemon=True).start()
+        self.after(150, self._prati, stanje)
+
+    def _prati(self, stanje: Dict) -> None:
+        if not self.winfo_exists():
+            return
+        if stanje["ukupno"]:
+            self.napredak["value"] = 100 * stanje["skinuto"] / stanje["ukupno"]
+            self.poruka.configure(text="Preuzimam %s... %.1f / %.1f MB" % (
+                self.ime, stanje["skinuto"] / 1e6, stanje["ukupno"] / 1e6))
+        if not stanje.get("gotovo"):
+            self.after(150, self._prati, stanje)
+            return
+        self._radi = False
+        greska = stanje.get("greska")
+        if greska is not None:
+            self.dugme_kasnije.configure(text="Zatvori")
+            if isinstance(greska, InterruptedError):
+                self.destroy()
+                return
+            self.poruka.configure(text="Ažuriranje nije uspelo.")
+            messagebox.showerror("Ažuriranje", "Ažuriranje nije uspelo:\n\n%s\n\nProgram radi "
+                                 "kao i do sada (verzija nije promenjena)." % greska, parent=self)
+            self.dugme.configure(text="Otvori stranicu za preuzimanje", command=self._stranica)
+            self.dugme.state(["!disabled"])
+            return
+        self.poruka.configure(text="Preuzeto i provereno. Zatvaram program i pokrećem novu verziju...")
+        self.update_idletasks()
+        self.controller.zavrsi_azuriranje(self.izdanje, stanje["putanja"], self.vrsta)

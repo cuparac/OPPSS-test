@@ -291,3 +291,34 @@ def napravi_sablon_xlsx(putanja: str) -> None:
                "0601234567", "", "", "01.05.2026", "02.05.2026", 15000])
     up.column_dimensions["A"].width = 60
     wb.save(putanja)
+
+
+def izvezi_pregled_osoba(osobe: List[Dict[str, Any]], putanja: str) -> int:
+    """Pregled po osobi (po JMBG/PIB/EBS) u .xlsx."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Po osobi"
+    ws.append(["JMBG / PIB / EBS", "Vrsta", "Ime i prezime / naziv", "Opština", "Broj unosa",
+               "Ukupan iznos (RSD)", "Prvi datum", "Poslednji datum", "Napomena"])
+    for c in ws[1]:
+        c.font = Font(bold=True)
+        c.fill = PatternFill("solid", fgColor="DDEBF7")
+    ws.freeze_panes = "A2"
+    for o in osobe:
+        napomena = ("Različita imena: " + ", ".join(o["imena"])) if len(o["imena"]) > 1 else ""
+        ws.append([o["identifikator"], VRSTE_IDENTIFIKATORA.get(str(o["vrsta_identifikatora"]), ""),
+                   o["ime_naziv"], o["opstina"], o["broj"], o["iznos"],
+                   datetime.date.fromisoformat(o["prvi"]) if o["prvi"] else None,
+                   datetime.date.fromisoformat(o["poslednji"]) if o["poslednji"] else None,
+                   napomena])
+    for red in ws.iter_rows(min_row=2):
+        red[0].number_format = "@"
+        red[5].number_format = "#,##0"
+        red[6].number_format = red[7].number_format = "DD.MM.YYYY"
+    for slovo, sirina in zip("ABCDEFGHI", (18, 8, 30, 18, 11, 18, 12, 14, 40)):
+        ws.column_dimensions[slovo].width = sirina
+    wb.save(putanja)
+    return len(osobe)

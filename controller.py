@@ -23,8 +23,9 @@ from model.pismo import kljuc_pretrage
 from model.putanje import folder_podataka, folder_programa
 from model.verzija import AUTOR, AUTORSKA_PRAVA, VERZIJA
 from view.dialogs import (ProzorFiltera, ProzorGresaka, ProzorPodnosioca,
-                          ProzorPregledaUvoza, ProzorPreslovljavanja, ProzorPretrage,
-                          ProzorStatistike)
+                          ProzorAzuriranja, ProzorPoOsobi, ProzorPregledaUvoza, ProzorPreslovljavanja,
+                          ProzorPretrage,
+                          ProzorStatistike, ProzorVracanjaBackupa)
 
 if TYPE_CHECKING:
     from view.main_window import MainWindow
@@ -134,6 +135,8 @@ class Controller:
                 parent=self.view)
             self.otvori_podnosioca()
         self._upozori_na_backup()
+        self.javi_posle_azuriranja()
+        self.ponudi_prenos_iz_portable()
         self.proveri_novu_verziju()
 
     def proveri_novu_verziju(self, rucno: bool = False) -> None:
@@ -158,7 +161,7 @@ class Controller:
 
         def posao() -> None:
             from model import azuriranje
-            rezultat["v"] = azuriranje.najnovija_verzija()
+            rezultat["v"] = azuriranje.najnovije_izdanje()
             rezultat["greska"] = azuriranje.poslednja_greska
             rezultat["gotovo"] = True
 
@@ -175,10 +178,10 @@ class Controller:
 
         self.view.after(250, cekaj)
 
-    def _javi_verziju(self, nadjena: Optional[Tuple[str, str]], rucno: bool,
+    def _javi_verziju(self, izdanje: Optional[Dict[str, Any]], rucno: bool,
                       greska: str = "") -> None:
         from model.azuriranje import ADRESA_IZDANJA, novija_od
-        if not nadjena:
+        if not izdanje:
             if greska:
                 logger.info("Provera nove verzije: %s", greska)
             if rucno:
@@ -188,17 +191,42 @@ class Controller:
                         "pregledaču?" % (greska or "Nepoznat razlog."), parent=self.view):
                     webbrowser.open(ADRESA_IZDANJA)
             return
-        oznaka, adresa = nadjena
-        if novija_od(oznaka, VERZIJA):
-            if messagebox.askyesno(
-                    "Nova verzija",
-                    "Dostupna je nova verzija programa: %s\n(vi imate %s)\n\n"
-                    "Otvoriti stranicu za preuzimanje?" % (oznaka, VERZIJA),
-                    parent=self.view):
-                webbrowser.open(adresa)
+        if novija_od(izdanje["oznaka"], VERZIJA):
+            ProzorAzuriranja(self.view, self, izdanje, VERZIJA)
         elif rucno:
             messagebox.showinfo("Nova verzija", "Imate najnoviju verziju (%s)." % VERZIJA,
                                 parent=self.view)
+
+    def zavrsi_azuriranje(self, izdanje: Dict[str, Any], putanja: str, vrsta: str) -> None:
+        """Skinuto i provereno: backup, zamena programa, zatvaranje, pokretanje nove verzije."""
+        from model import azuriranje
+        try:
+            self.db.backup("pre_azuriranja")
+            azuriranje.pripremi(izdanje, putanja, vrsta)
+            self.db.postavi_meta("azurirano_sa", VERZIJA)
+        except Exception as e:  # noqa: BLE001
+            logger.exception("Ažuriranje")
+            messagebox.showerror("Ažuriranje", "Ažuriranje nije uspelo:\n\n%s\n\nProgram radi "
+                                 "kao i do sada." % e, parent=self.view)
+            return
+        logger.info("Ažuriranje na %s (%s) — program se zatvara", izdanje["oznaka"], vrsta)
+        self.view.zatvori_program()
+
+    def javi_posle_azuriranja(self) -> None:
+        """Prvo pokretanje posle ažuriranja: kratka potvrda (ili upozorenje)."""
+        sa = self.db.meta("azurirano_sa", "")
+        if not sa:
+            return
+        self.db.postavi_meta("azurirano_sa", "")
+        if sa == VERZIJA:
+            messagebox.showwarning(
+                "Ažuriranje", "Ažuriranje nije završeno — i dalje radi verzija %s.\n\n"
+                "Pokušajte ponovo (Pomoć → Proveri i ažuriraj) ili skinite novu verziju ručno."
+                % VERZIJA, parent=self.view)
+        else:
+            messagebox.showinfo("Ažuriranje", "Program je ažuriran: %s → %s.\n\n"
+                                "Podaci su na istom mestu; backup od pre ažuriranja je u "
+                                "Datoteka → Vrati backup." % (sa, VERZIJA), parent=self.view)
 
     def _upozori_na_backup(self) -> None:
         """Ako kopija backup-a u OneDrive/Google Drive/folder nije uspela — reci to."""
@@ -227,6 +255,35 @@ class Controller:
                 "(Stari fajlovi ostaju netaknuti.)" % spisak, parent=self.view):
             return
         self._prenesi(stari)
+
+    def ponudi_prenos_iz_portable(self) -> None:
+        """Instalirana verzija, prvi put i bez podataka: ponudi prenos iz portable .exe."""
+        from model.putanje import instalirana_verzija
+        if not instalirana_verzija() or self.db.meta("ponudjen_prenos_portable", ""):
+            return
+        self.db.postavi_meta("ponudjen_prenos_portable", "1")
+        if self.db.ucitaj_sve_podnosioce():
+            return
+        if messagebox.askyesno(
+                "Podaci iz portable verzije",
+                "Da li ste do sada koristili portable verziju (.exe bez instalacije)?\n\n"
+                "Ako jeste, njeni podaci mogu da se prenesu ovde: izaberite fajl opps.db "
+                "u folderu podaci pored starog .exe.", parent=self.view):
+            self.prenesi_iz_portable()
+
+    def prenesi_iz_portable(self) -> None:
+        """Meni: podaci iz portable verzije (njen podaci/opps.db) u ovaj program."""
+        f = filedialog.askopenfilename(
+            parent=self.view, title="Izaberite opps.db iz foldera podaci pored starog .exe",
+            filetypes=[("Baza programa", "opps.db"), ("Baza (.db)", "*.db")])
+        if not f:
+            return
+        if not messagebox.askyesno(
+                "Prenos podataka",
+                "Podaci iz:\n%s\n\nzameniće podatke u ovom programu (trenutno stanje se pre toga "
+                "čuva kao backup). Nastaviti?" % f, parent=self.view):
+            return
+        self.vrati_backup(f)
 
     def prenesi_staru_bazu(self) -> None:
         """Meni: ručni izbor stare baze za prenos."""
@@ -516,6 +573,10 @@ class Controller:
         if self._ima_kontekst():
             ProzorStatistike(self.view, self.db)
 
+    def pregled_po_osobi(self) -> None:
+        if self._ima_kontekst():
+            ProzorPoOsobi(self.view, self)
+
     def preslovljavanje(self) -> None:
         if self._ima_kontekst():
             ProzorPreslovljavanja(self.view, self)
@@ -753,6 +814,32 @@ class Controller:
             messagebox.showinfo("Backup", "Backup napravljen:\n%s" % putanja, parent=self.view)
         except Exception as e:
             messagebox.showerror("Backup", "Backup nije uspeo:\n%s" % e, parent=self.view)
+
+    def otvori_vracanje_backupa(self) -> None:
+        ProzorVracanjaBackupa(self.view, self)
+
+    def vrati_backup(self, putanja: str) -> bool:
+        try:
+            opis = self.db.vrati_backup(putanja)
+        except (ValueError, OSError, Exception) as e:  # noqa: BLE001
+            logger.exception("Vraćanje backup-a")
+            messagebox.showerror("Vraćanje backup-a", "Backup nije vraćen:\n%s" % e, parent=self.view)
+            return False
+        self.undo_stack.ocisti()
+        pid, god = self.db.poslednji_izbor()
+        podnosioci = self.db.ucitaj_sve_podnosioce()
+        if not any(p["id"] == pid for p in podnosioci):
+            pid, god = (podnosioci[0]["id"], None) if podnosioci else (None, None)
+        if pid is not None:
+            godine = self.db.godine_podnosioca(pid)
+            if god not in godine:
+                god = godine[0] if godine else None
+        self.db.podnosilac_id = None   # da _postavi_kontekst sigurno osveži sve
+        self._postavi_kontekst(pid, god)
+        messagebox.showinfo("Vraćanje backup-a", "Vraćen je backup od %s (%d unosa)."
+                            % (opis["vreme"].strftime("%d.%m.%Y. %H:%M"), opis["unosa"]),
+                            parent=self.view)
+        return True
 
     def otvori_folder_podataka(self) -> None:
         webbrowser.open("file://" + folder_podataka())

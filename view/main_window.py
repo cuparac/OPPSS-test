@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime
 import logging
+import os
 import tkinter as tk
 from tkinter import ttk, messagebox
 from typing import Any, Dict, Optional
@@ -33,11 +34,23 @@ class MainWindow(tk.Tk):
         controller: Controller objekat (postavlja se preko set_controller).
     """
 
+    def _postavi_ikonu(self) -> None:
+        """Ikonica prozora (važi i za sve dijaloge). Bez ikonice program radi normalno."""
+        try:
+            from model.putanje import putanja_ikone
+            putanja = putanja_ikone()
+            if os.path.isfile(putanja):
+                self._ikona = tk.PhotoImage(file=putanja)
+                self.iconphoto(True, self._ikona)
+        except Exception:  # noqa: BLE001
+            logger.debug("Ikonica nije postavljena", exc_info=True)
+
     def __init__(self) -> None:
         """Inicijalizuje glavnu aplikaciju (samo GUI)."""
         super().__init__()
         self.title("OPPS Generator %s - ePorezi prijava" % VERZIJA)
         self.geometry("1100x720")
+        self._postavi_ikonu()
 
         # Baza dolazi iz Controller-a (set_controller)
         self.db: Any = None
@@ -87,8 +100,9 @@ class MainWindow(tk.Tk):
         datoteka_meni.add_command(label="Gde se čuva backup (OneDrive, Google Drive...)...",
                                   command=self.podesi_backup)
         datoteka_meni.add_command(label="Backup u izabrani folder...", command=self.backup_baze)
+        datoteka_meni.add_command(label="Vrati backup...", command=self.vrati_backup)
         datoteka_meni.add_separator()
-        datoteka_meni.add_command(label="Izađi", command=self.quit)
+        datoteka_meni.add_command(label="Izađi", command=self.zatvori_program)
 
         unos_meni = tk.Menu(meni, tearoff=0)
         meni.add_cascade(label="Unos", menu=unos_meni)
@@ -110,15 +124,18 @@ class MainWindow(tk.Tk):
         alat_meni.add_command(label="Pretraga (Ctrl+F)", command=self.pretraga)
         alat_meni.add_command(label="Napredni filteri", command=self.otvori_filtere)
         alat_meni.add_command(label="Statistika", command=self.statistika)
+        alat_meni.add_command(label="Pregled po osobi (JMBG)...", command=self.pregled_po_osobi)
         alat_meni.add_command(label="Preslovi unose (ćirilica / latinica)...",
                               command=self.preslovljavanje)
         alat_meni.add_separator()
         alat_meni.add_command(label="Prenesi staru bazu (baza_GGGG.db)...", command=self.prenesi_staru_bazu)
+        alat_meni.add_command(label="Prenesi podatke iz portable verzije (opps.db)...",
+                              command=lambda: self.controller and self.controller.prenesi_iz_portable())
         alat_meni.add_command(label="Otvori folder sa podacima", command=self.otvori_folder_podataka)
 
         pomoc_meni = tk.Menu(meni, tearoff=0)
         meni.add_cascade(label="Pomoć", menu=pomoc_meni)
-        pomoc_meni.add_command(label="Proveri da li postoji nova verzija", command=self.proveri_verziju)
+        pomoc_meni.add_command(label="Proveri i ažuriraj program...", command=self.proveri_verziju)
         pomoc_meni.add_command(label="O aplikaciji (F1)", command=self.prikazi_about)
 
         # Dark theme toggle
@@ -269,6 +286,7 @@ class MainWindow(tk.Tk):
         btns2.pack(fill="x", side="bottom", padx=10, pady=(0, 5))
         ttk.Button(btns2, text="Pretraga", command=self.pretraga).pack(side="left", padx=3)
         ttk.Button(btns2, text="Statistika", command=self.statistika).pack(side="left", padx=3)
+        ttk.Button(btns2, text="Po osobi", command=self.pregled_po_osobi).pack(side="left", padx=3)
         ttk.Button(btns2, text="Izvoz CSV", command=self.export_csv).pack(side="left", padx=3)
         ttk.Button(btns2, text="Izveštaj", command=self.export_html).pack(side="left", padx=3)
         ttk.Button(btns2, text="Backup", command=self.backup_baze).pack(side="left", padx=3)
@@ -301,7 +319,68 @@ class MainWindow(tk.Tk):
         """
         self.controller = controller
         self.db = controller.db
+        self.vrati_raspored()
+        self.protocol("WM_DELETE_WINDOW", self.zatvori_program)
+        try:   # Mac: Cmd+Q i meni „Quit“ isto čuvaju raspored
+            self.createcommand("::tk::mac::Quit", self.zatvori_program)
+        except tk.TclError:
+            pass
         self.after(50, controller.pokreni)
+
+    # --- Pamćenje veličine/položaja prozora i širine kolona -------------------
+    def vrati_raspored(self) -> None:
+        """Vraća veličinu, položaj i širine kolona iz prošlog rada."""
+        import json
+        import re
+        try:
+            geo = self.db.meta("prozor_geometrija", "") or ""
+            m = re.match(r"^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$", geo)
+            if m:
+                w, h, x, y = (int(v) for v in m.groups())
+                sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+                w, h = max(700, min(w, sw)), max(450, min(h, sh))
+                # Ako je prozor bio na monitoru koji više nije priključen — vrati ga na ekran
+                if x < -50 or y < 0 or x > sw - 100 or y > sh - 100:
+                    x, y = 40, 40
+                geo = "%dx%d+%d+%d" % (w, h, x, y)
+                self.geometry(geo)
+                # macOS pre prikaza prozora zanemari položaj — postavi ga ponovo posle
+                self.after(80, lambda: self.geometry(geo))
+            if self.db.meta("prozor_uvecan", "") == "1":
+                try:
+                    self.state("zoomed")
+                except tk.TclError:
+                    pass
+            sirine = json.loads(self.db.meta("kolone_tabele", "") or "{}")
+
+            def kolone() -> None:
+                # Tek kad prozor dobije konačnu veličinu (inače kolone koje se
+                # rastežu preračunaju širinu)
+                for kolona, sirina in sirine.items():
+                    if (kolona in self.tree["columns"] and isinstance(sirina, int)
+                            and 20 <= sirina <= 2000):
+                        self.tree.column(kolona, width=sirina)
+            self.update_idletasks()
+            kolone()
+            self.after(300, kolone)
+        except Exception:  # noqa: BLE001 — raspored nikad ne sme da spreči pokretanje
+            logger.debug("Raspored prozora nije vraćen", exc_info=True)
+
+    def sacuvaj_raspored(self) -> None:
+        import json
+        try:
+            uvecan = self.state() == "zoomed"
+            self.db.postavi_meta("prozor_uvecan", "1" if uvecan else "0")
+            if not uvecan:
+                self.db.postavi_meta("prozor_geometrija", self.geometry())
+            self.db.postavi_meta("kolone_tabele", json.dumps(
+                {k: int(self.tree.column(k, "width")) for k in self.tree["columns"]}))
+        except Exception:  # noqa: BLE001
+            logger.debug("Raspored prozora nije sačuvan", exc_info=True)
+
+    def zatvori_program(self) -> None:
+        self.sacuvaj_raspored()
+        self.destroy()
 
     def report_callback_exception(self, exc: Any, val: Any, tb: Any) -> None:
         """Svaka neočekivana greška se upisuje u log i PRIKAZUJE korisniku.
@@ -386,6 +465,14 @@ class MainWindow(tk.Tk):
         """Delegira CSV export Controller-u."""
         if self.controller:
             self.controller.export_csv()
+
+    def pregled_po_osobi(self) -> None:
+        if self.controller:
+            self.controller.pregled_po_osobi()
+
+    def vrati_backup(self) -> None:
+        if self.controller:
+            self.controller.otvori_vracanje_backupa()
 
     def preslovljavanje(self) -> None:
         if self.controller:
@@ -1193,6 +1280,15 @@ class MainWindow(tk.Tk):
                     ok = True
             if not ok:
                 return
+            if je_izmena:
+                # Izmena je gotova: forma se zatvara (ranije je ostajala otvorena,
+                # pa bi nova osoba ukucana u nju prepisala izmenjeni unos).
+                ime = entries["ime_naziv"].get().strip()
+                win.destroy()
+                self.status("Izmena sačuvana: %s" % ime)
+                return
+            snimljeno_ime = entries["ime_naziv"].get().strip()
+            brojac["n"] += 1
             for key, w in entries.items():
                 if key in ("datum_unos", "datum_do"):
                     w.delete(0, "end")
@@ -1201,11 +1297,18 @@ class MainWindow(tk.Tk):
                     w.delete(0, "end")
             info_dupli.config(text="")
             proveri_identifikator()
+            potvrda.config(text="✓ Sačuvano: %s   (u ovoj formi: %d)  —  unesite sledeću osobu"
+                           % (snimljeno_ime, brojac["n"]))
+            duzina_pre["n"] = 0
+            prepisano_za["broj"] = None
             entries["identifikator"].focus_set()
 
+        brojac = {"n": 0}
+        potvrda = ttk.Label(okvir, text="", foreground="#0a6b0a", font=("Segoe UI", 10, "bold"))
+        potvrda.grid(row=len(redovi), column=0, columnspan=4, sticky="w", pady=(8, 0))
         dugmad = ttk.Frame(okvir)
         dugmad.grid(row=len(redovi) + 1, column=0, columnspan=3, pady=15)
-        tekst_dugmeta = "Sačuvaj izmene" if je_izmena else "Sačuvaj"
+        tekst_dugmeta = "Sačuvaj izmene" if je_izmena else "Sačuvaj i unesi sledeću"
         btn_sacuvaj = ttk.Button(dugmad, text=tekst_dugmeta, command=sacuvaj)
         btn_sacuvaj.pack(side="left", padx=5)
         ttk.Button(dugmad, text="Zatvori", command=win.destroy).pack(side="left", padx=5)

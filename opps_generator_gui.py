@@ -28,7 +28,10 @@ def main() -> None:
     from view.main_window import MainWindow
     from controller import Controller
 
-    logging.info("OPPS Generator v17 pokrenut")
+    from model import azuriranje
+    from model.verzija import VERZIJA
+    logging.info("OPPS Generator %s pokrenut (%s)", VERZIJA, azuriranje.vrsta_programa())
+    azuriranje.pocisti_staru_verziju()
     db = Database()
     view = MainWindow()
     controller = Controller(db, view)
@@ -39,6 +42,7 @@ def main() -> None:
         if db.bilo_izmena:
             db.backup("zatvaranje")   # i u OneDrive/Google Drive, ako je izabran
         db.zatvori()
+        azuriranje.izvrsi_posle_zatvaranja()   # automatsko ažuriranje: pokreni novu verziju
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ GitHub build odbija da objavi Release ako se oznaka (npr. v17.3) ne slaže sa
 ovim brojem.
 """
 
-VERZIJA = "17.6"
+VERZIJA = "17.7"
 
 AUTOR = "Milan Janković"
 AUTORSKA_PRAVA = "© 2026 Milan Janković. Sva prava zadržana."

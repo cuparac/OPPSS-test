@@ -1,6 +1,8 @@
 <div align="center">
 
-# 🌾 OPPS Generator
+<img src="ikone/ikona.png" width="120" alt="OPPS Generator">
+
+# OPPS Generator
 
 **Brz unos i ispravna XML prijava OPPS za portal ePorezi**
 
@@ -33,18 +35,47 @@
 
 ## ⬇️ Preuzimanje
 
-Instalacija nije potrebna i Python ne treba. Preuzmite fajl za svoj računar:
+Python ne treba. Za Windows postoje **dve odvojene verzije** — izaberite jednu:
+
+**🪟 Windows sa instalacijom** *(preporučeno: brže se pokreće, prečica u Start meniju, ne traži administratora)*
 
 | Računar | Fajl | |
 |:--|:--|:--:|
-| 🪟 **Windows 10/11, 64-bit** *(preporučeno)* | `OPPS_Generator_v17_64bit.exe` | [**Preuzmi**](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_64bit.exe) |
-| 🪟 Windows, 32-bit *(bez taba Grafikoni)* | `OPPS_Generator_v17_32bit.exe` | [Preuzmi](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_32bit.exe) |
-| 🪟 Windows 11 na **ARM** procesoru (Snapdragon, Surface Pro X) | `OPPS_Generator_v17_ARM64.exe` | [Preuzmi](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_ARM64.exe) |
+| **Windows 10/11, 64-bit** | `OPPS_Generator_v17_Setup_64bit.exe` | [**Preuzmi**](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_Setup_64bit.exe) |
+| Windows, 32-bit *(bez taba Grafikoni)* | `OPPS_Generator_v17_Setup_32bit.exe` | [Preuzmi](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_Setup_32bit.exe) |
+| Windows 11 na **ARM** procesoru | `OPPS_Generator_v17_Setup_ARM64.exe` | [Preuzmi](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_Setup_ARM64.exe) |
+
+**🪟 Windows portable** *(bez instalacije — preuzmete .exe i pokrenete)*
+
+| Računar | Fajl | |
+|:--|:--|:--:|
+| **Windows 10/11, 64-bit** | `OPPS_Generator_v17_64bit.exe` | [**Preuzmi**](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_64bit.exe) |
+| Windows, 32-bit *(bez taba Grafikoni)* | `OPPS_Generator_v17_32bit.exe` | [Preuzmi](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_32bit.exe) |
+| Windows 11 na **ARM** procesoru (Snapdragon, Surface Pro X) | `OPPS_Generator_v17_ARM64.exe` | [Preuzmi](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_ARM64.exe) |
+
+**🍎 Mac**
+
+| Računar | Fajl | |
+|:--|:--|:--:|
 | 🍎 **Mac sa Apple M čipom** (M1–M5) | `OPPS_Generator_v17_Mac_arm64.zip` | [**Preuzmi**](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_Mac_arm64.zip) |
 | 🍎 Mac sa Intel procesorom (macOS 10.15+) | `OPPS_Generator_v17_Mac_Intel.zip` | [Preuzmi](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_Mac_Intel.zip) |
 
 <details>
-<summary><b>Windows: prvo pokretanje</b></summary>
+<summary><b>Windows sa instalacijom</b></summary>
+
+1. Pokrenite `OPPS_Generator_v17_Setup_….exe` i pratite korake (ako Windows upozori: **More info → Run anyway**).
+2. Program je u Start meniju (i na radnoj površini, ako ste to izabrali).
+3. Podaci su u `Dokumenti\OPPS Generator` i **ostaju i posle deinstalacije**.
+4. Prelazite sa portable verzije? Program to ponudi pri prvom pokretanju, ili:
+   **Alat → Prenesi podatke iz portable verzije** i izaberite `podaci\opps.db` pored starog `.exe`.
+
+</details>
+
+<details>
+<summary><b>Windows portable: prvo pokretanje</b></summary>
+
+Portable verzija se pokreće sporije (pri svakom pokretanju se raspakuje u privremeni folder,
+a Windows Defender je pregleda) — to je cena rada bez instalacije.
 
 1. `.exe` stavite u svoj folder, npr. `Dokumenti\OPPS\`, **ne** u `Program Files`.
 2. Dvoklik. Ako se pojavi „Windows protected your PC“: **More info → Run anyway**.
@@ -65,7 +96,10 @@ Instalacija nije potrebna i Python ne treba. Preuzmite fajl za svoj računar:
 
 </details>
 
-Program jednom dnevno proveri da li postoji nova verzija i javi vam. Ništa ne šalje, a bez interneta ćuti.
+**Automatsko ažuriranje:** program jednom dnevno proveri da li postoji nova verzija. Ako postoji,
+pokaže šta je novo i na **„Ažuriraj sada“** sam skine novu verziju, proveri je (SHA-256), napravi
+backup, zatvori se i pokrene novu — portable `.exe` zadržava **isto ime i mesto**, a stari se briše.
+Ručno: **Pomoć → Proveri i ažuriraj program**. Ništa se ne šalje, a bez interneta program ćuti.
 
 ---
 
@@ -130,6 +164,7 @@ iCloud, Dropbox** ili na USB.
 <td valign="top">
 
 ### ⚡ Brz unos
+Posle „Sačuvaj“ forma ostaje otvorena i kursor je na JMBG-u za sledeću osobu.
 Ponovni unos istog JMBG-a sam popunjava ime, opštinu, adresu i telefon.
 Opština se predlaže dok kucate. Enter prelazi na sledeće polje, a datum
 može da se kuca kao `01052026`.
@@ -138,8 +173,8 @@ može da se kuca kao `01052026`.
 <td valign="top">
 
 ### 📊 Izveštaji
-Statistika po opštini i vrsti prometa, grafikoni, HTML i PDF izveštaj
-za štampu (ćirilica radi i u PDF-u).
+Statistika po opštini i vrsti prometa, **pregled po osobi (po JMBG-u**, ne po
+imenu), grafikoni, HTML i PDF izveštaj za štampu (ćirilica radi i u PDF-u).
 
 </td>
 </tr>
@@ -317,11 +352,14 @@ Menjaju se samo ime/naziv, opština, adresa i naziv gazdinstva.
 | `podaci/opps_generator.log` | dnevnik rada i grešaka |
 | `prijave/` | predloženi folder za XML prijave |
 
-Folder `podaci` je pored `.exe` (Windows), odnosno u `~/Library/Application Support/OPPS Generator` (Mac).
+Folder `podaci` je pored `.exe` (Windows portable), u `Dokumenti\OPPS Generator` (Windows sa instalacijom), odnosno u `~/Library/Application Support/OPPS Generator` (Mac).
 Otvara se preko **Alat → Otvori folder sa podacima**.
 
 **Backup se pravi sam:** pri pokretanju, pri zatvaranju (ako je bilo izmena), pre uvoza,
-pre brisanja i pre prenosa starih baza.
+pre brisanja, pre prenosa starih baza i pre ažuriranja.
+
+**Vraćanje backup-a:** **Datoteka → Vrati backup...** prikazuje sve kopije (datum, zašto je
+napravljena, broj unosa). Trenutno stanje se pre vraćanja i samo sačuva, pa se i vraćanje može opozvati.
 
 ### ☁️ Backup u OneDrive / Google Drive
 
@@ -407,10 +445,12 @@ OPPSS-test/
 │   ├── pismo.py              # ćirilica ↔ latinica, ključ pretrage
 │   ├── opstine.py            # opštine i gradovi Srbije
 │   ├── backup_lokacije.py    # OneDrive / Google Drive / iCloud / Dropbox
-│   ├── azuriranje.py         # provera nove verzije
+│   ├── azuriranje.py         # provera nove verzije i automatsko ažuriranje
 │   └── putanje.py            # gde su podaci, backup, log, šema
 ├── view/                     # glavni prozor, dijalozi, kalendar
 ├── tests/test_v17.py         # testovi
+├── ikone/                    # ikonica programa (alati/napravi_ikonu.py je crta)
+├── installer/opps.iss        # Windows installer (Inno Setup)
 ├── NAPRAVI_EXE.bat           # .exe na Windows-u jednim dvoklikom
 └── STATUS.md                 # dnevnik projekta: urađeno i planirano
 ```
@@ -426,7 +466,7 @@ Testovi rade u privremenom folderu (`OPPS_PODACI`) i ne diraju prave podatke.
 ### Objavljivanje nove verzije
 
 ```bash
-# 1. model/verzija.py → VERZIJA = "17.4"; dopuniti CHANGELOG.md i STATUS.md
+# 1. model/verzija.py → VERZIJA = "17.7"; dopuniti CHANGELOG.md i STATUS.md
 git commit -am "v17.4: ..."
 git tag v17.4
 git push origin main v17.4

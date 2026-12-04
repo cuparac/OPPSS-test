@@ -18,6 +18,11 @@ se pošalje oznaka verzije:
 GitHub tada napravi sve .exe (64-bit, 32-bit, ARM64) i Mac aplikacije,
 pokrene testove i samoproveru, i tek ako sve prođe objavi Release.
 
+Release ima i Windows INSTALLER (OPPS_Generator_v17_Setup_....exe) —
+posebna verzija koja se instalira (brže se pokreće). NAPRAVI_EXE.bat pravi
+samo portable .exe; installer pravi GitHub (Inno Setup, installer/opps.iss).
+Ikonica: ikone/ikona.ico (nacrtana skriptom alati/napravi_ikonu.py).
+
 
 ================================================================================
 1. 32-BITNI ILI 64-BITNI?
