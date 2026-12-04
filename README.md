@@ -41,17 +41,17 @@ Python ne treba. Za Windows postoje **dve odvojene verzije** — izaberite jednu
 
 | Računar | Fajl | |
 |:--|:--|:--:|
-| **Windows 10/11, 64-bit** | `OPPS_Generator_v17_Setup_64bit.exe` | [**Preuzmi**](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_Setup_64bit.exe) |
-| Windows, 32-bit *(bez taba Grafikoni)* | `OPPS_Generator_v17_Setup_32bit.exe` | [Preuzmi](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_Setup_32bit.exe) |
-| Windows 11 na **ARM** procesoru | `OPPS_Generator_v17_Setup_ARM64.exe` | [Preuzmi](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_Setup_ARM64.exe) |
+| **Windows 10/11, 64-bit** | `OPPS_Generator_v17_Windows_Setup_64bit.exe` | [**Preuzmi**](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_Windows_Setup_64bit.exe) |
+| Windows, 32-bit *(bez taba Grafikoni)* | `OPPS_Generator_v17_Windows_Setup_32bit.exe` | [Preuzmi](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_Windows_Setup_32bit.exe) |
+| Windows 11 na **ARM** procesoru | `OPPS_Generator_v17_Windows_Setup_ARM64.exe` | [Preuzmi](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_Windows_Setup_ARM64.exe) |
 
 **🪟 Windows portable** *(bez instalacije — preuzmete .exe i pokrenete)*
 
 | Računar | Fajl | |
 |:--|:--|:--:|
-| **Windows 10/11, 64-bit** | `OPPS_Generator_v17_64bit.exe` | [**Preuzmi**](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_64bit.exe) |
-| Windows, 32-bit *(bez taba Grafikoni)* | `OPPS_Generator_v17_32bit.exe` | [Preuzmi](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_32bit.exe) |
-| Windows 11 na **ARM** procesoru (Snapdragon, Surface Pro X) | `OPPS_Generator_v17_ARM64.exe` | [Preuzmi](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_ARM64.exe) |
+| **Windows 10/11, 64-bit** | `OPPS_Generator_v17_Windows_64bit.exe` | [**Preuzmi**](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_Windows_64bit.exe) |
+| Windows, 32-bit *(bez taba Grafikoni)* | `OPPS_Generator_v17_Windows_32bit.exe` | [Preuzmi](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_Windows_32bit.exe) |
+| Windows 11 na **ARM** procesoru (Snapdragon, Surface Pro X) | `OPPS_Generator_v17_Windows_ARM64.exe` | [Preuzmi](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_Windows_ARM64.exe) |
 
 **🍎 Mac**
 
@@ -63,7 +63,7 @@ Python ne treba. Za Windows postoje **dve odvojene verzije** — izaberite jednu
 <details>
 <summary><b>Windows sa instalacijom</b></summary>
 
-1. Pokrenite `OPPS_Generator_v17_Setup_….exe` i pratite korake (ako Windows upozori: **More info → Run anyway**).
+1. Pokrenite `OPPS_Generator_v17_Windows_Setup_….exe` i pratite korake (ako Windows upozori: **More info → Run anyway**).
 2. Program je u Start meniju (i na radnoj površini, ako ste to izabrali).
 3. Podaci su u `Dokumenti\OPPS Generator` i **ostaju i posle deinstalacije**.
 4. Prelazite sa portable verzije? Program to ponudi pri prvom pokretanju, ili:
@@ -449,7 +449,7 @@ OPPSS-test/
 │   └── putanje.py            # gde su podaci, backup, log, šema
 ├── view/                     # glavni prozor, dijalozi, kalendar
 ├── tests/test_v17.py         # testovi
-├── ikone/                    # ikonica programa (alati/napravi_ikonu.py je crta)
+├── ikone/                    # ikonica programa (izvor.png → alati/pripremi_ikonu.py)
 ├── installer/opps.iss        # Windows installer (Inno Setup)
 ├── NAPRAVI_EXE.bat           # .exe na Windows-u jednim dvoklikom
 └── STATUS.md                 # dnevnik projekta: urađeno i planirano

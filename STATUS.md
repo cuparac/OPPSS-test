@@ -4,7 +4,7 @@ Dnevnik projekta: dokle se stiglo, šta je planirano i šta je odlučeno.
 Ažurira se uz svaku verziju.
 
 **Poslednje ažuriranje:** 05.12.2026.
-**Trenutna verzija:** 17.7 (`model/verzija.py`)
+**Trenutna verzija:** 17.7.1 (`model/verzija.py`)
 **GitHub:** https://github.com/cuparac/OPPSS-test (javni repo)
 **Glavna grana:** `main` (= v17). Grane `v16` i `v15` ostaju kao istorija.
 **Radni folder na Mac-u:** `~/Desktop/OPPSS/OPPSS-test` (git). Stari folder
@@ -73,6 +73,9 @@ Pravi podaci (baza, backup, log) se **nikad** ne šalju na GitHub (`.gitignore`)
 - automatsko ažuriranje (SHA-256, backup, isto ime .exe; installer tiho; Mac skripta)
 - vraćanje backup-a, pregled po osobi (JMBG), pamćenje prozora i kolona, nova ikonica
 - forma: novi unos ostaje otvoren (kursor na JMBG), izmena se zatvara
+
+### 17.7.1 (05.12.2026)
+- nova ikonica korisnika (ikone/izvor.png), Windows fajlovi nazvani `OPPS_Generator_v17_Windows_…` (17.7 → 17.7.1 ručno, posle toga automatski)
 
 ---
 

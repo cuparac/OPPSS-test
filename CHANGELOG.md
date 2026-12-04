@@ -4,6 +4,20 @@ Sve značajne izmene OPPSS Generatora su dokumentovane u ovom fajlu.
 
 ---
 
+## [17.7.1] — 2026-12-05
+
+### Izmenjeno
+- **Nova ikonica** (MJ · OPPSS Generator, autor Milan Janković) — u prozoru, na .exe,
+  installer-u i Mac aplikaciji. Napomena: Windows pamti ikonice po imenu fajla; pošto
+  Windows fajlovi sada imaju novo ime, nova ikonica se vidi odmah.
+- **Windows fajlovi u nazivu imaju „Windows“**, kao što Mac fajlovi imaju „Mac“:
+  `OPPS_Generator_v17_Windows_64bit.exe` (portable) i
+  `OPPS_Generator_v17_Windows_Setup_64bit.exe` (sa instalacijom); isto za 32bit i ARM64.
+- Verzija 17.7 zbog promene naziva ne može sama da pređe na 17.7.1 — 17.7.1 se skida
+  ručno (jednom). Od 17.7.1 dalje automatsko ažuriranje radi.
+
+---
+
 ## [17.7] — 2026-12-05
 
 ### Novo

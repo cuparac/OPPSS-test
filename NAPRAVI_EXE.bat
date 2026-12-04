@@ -68,7 +68,7 @@ if errorlevel 1 (
 echo.
 echo === 5/5 Pravim i proveravam exe ===
 "%VPY%" -m PyInstaller --noconfirm --clean --onefile --windowed ^
-    --name "OPPS_Generator_v17_%BITA%bit" ^
+    --name "OPPS_Generator_v17_Windows_%BITA%bit" ^
     --add-data "opps.xsd;." ^
     --add-data "ikone/ikona.png;." ^
     --icon "ikone\ikona.ico" ^
@@ -77,7 +77,7 @@ if errorlevel 1 goto :greska
 
 echo.
 echo === Samoprovera gotovog exe ===
-"dist\OPPS_Generator_v17_%BITA%bit.exe" --samotest "%CD%\samotest.txt"
+"dist\OPPS_Generator_v17_Windows_%BITA%bit.exe" --samotest "%CD%\samotest.txt"
 if errorlevel 1 (
     type "samotest.txt"
     echo.
@@ -87,12 +87,12 @@ if errorlevel 1 (
 type "samotest.txt"
 
 if not exist "gotovo" mkdir "gotovo"
-copy /y "dist\OPPS_Generator_v17_%BITA%bit.exe" "gotovo\" >nul
+copy /y "dist\OPPS_Generator_v17_Windows_%BITA%bit.exe" "gotovo\" >nul
 copy /y "README.md" "gotovo\" >nul
 
 echo.
 echo ============================================================
-echo  GOTOVO:  %CD%\gotovo\OPPS_Generator_v17_%BITA%bit.exe
+echo  GOTOVO:  %CD%\gotovo\OPPS_Generator_v17_Windows_%BITA%bit.exe
 echo.
 echo  Exe premestite u folder u koji smete da pisete, npr.
 echo  Dokumenti\OPPS\ (NE u Program Files). Pored njega ce

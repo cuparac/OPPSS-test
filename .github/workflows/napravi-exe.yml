@@ -91,7 +91,7 @@ jobs:
       - name: PyInstaller
         run: >
           python -m PyInstaller --noconfirm --clean --onefile --windowed
-          --name "OPPS_Generator_v17_${{ matrix.naziv }}"
+          --name "OPPS_Generator_v17_Windows_${{ matrix.naziv }}"
           --add-data "opps.xsd;." --add-data "ikone/ikona.png;."
           --icon ikone/ikona.ico
           --version-file build/verzija_exe.txt
@@ -102,7 +102,7 @@ jobs:
         env:
           OPPS_SAMOTEST_MREZA: "1"   # i provera nove verzije (https) mora da radi
         run: |
-          $f = "dist/OPPS_Generator_v17_${{ matrix.naziv }}.exe"
+          $f = "dist/OPPS_Generator_v17_Windows_${{ matrix.naziv }}.exe"
           if (-not (Test-Path $f)) { throw "Nema $f" }
           "{0:N1} MB" -f ((Get-Item $f).Length / 1MB)
           # exe se pokreće iz praznog foldera, da šemu mora da nađe u sebi
@@ -126,7 +126,7 @@ jobs:
           --version-file build/verzija_exe.txt
           opps_generator_gui.py
 
-      - name: Inno Setup → OPPS_Generator_v17_Setup_${{ matrix.naziv }}.exe
+      - name: Inno Setup → OPPS_Generator_v17_Windows_Setup_${{ matrix.naziv }}.exe
         shell: pwsh
         run: |
           $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
@@ -149,7 +149,7 @@ jobs:
         env:
           OPPS_SAMOTEST_MREZA: "1"
         run: |
-          $setup = "izlaz_inst/OPPS_Generator_v17_Setup_${{ matrix.naziv }}.exe"
+          $setup = "izlaz_inst/OPPS_Generator_v17_Windows_Setup_${{ matrix.naziv }}.exe"
           $dir = Join-Path $env:RUNNER_TEMP "opps_inst"
           $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=`"$dir`"", "/TASKS=" -PassThru; $p.WaitForExit()
           if ($p.ExitCode -ne 0) { throw "Instalacija nije uspela (kod $($p.ExitCode))" }
@@ -173,10 +173,10 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: OPPS_Generator_v17_${{ matrix.naziv }}
+          name: OPPS_Generator_v17_Windows_${{ matrix.naziv }}
           path: |
-            dist/OPPS_Generator_v17_${{ matrix.naziv }}.exe
-            izlaz_inst/OPPS_Generator_v17_Setup_${{ matrix.naziv }}.exe
+            dist/OPPS_Generator_v17_Windows_${{ matrix.naziv }}.exe
+            izlaz_inst/OPPS_Generator_v17_Windows_Setup_${{ matrix.naziv }}.exe
             samotest_inst.txt
             brzina.txt
             samotest.txt
@@ -288,17 +288,17 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           mkdir -p izdanje
-          cp artefakti/OPPS_Generator_v17_64bit/dist/OPPS_Generator_v17_64bit.exe izdanje/
-          cp artefakti/OPPS_Generator_v17_32bit/dist/OPPS_Generator_v17_32bit.exe izdanje/
-          cp artefakti/OPPS_Generator_v17_64bit/izlaz_inst/OPPS_Generator_v17_Setup_64bit.exe izdanje/
-          cp artefakti/OPPS_Generator_v17_32bit/izlaz_inst/OPPS_Generator_v17_Setup_32bit.exe izdanje/
-          ARM=artefakti/OPPS_Generator_v17_ARM64/dist/OPPS_Generator_v17_ARM64.exe
+          cp artefakti/OPPS_Generator_v17_Windows_64bit/dist/OPPS_Generator_v17_Windows_64bit.exe izdanje/
+          cp artefakti/OPPS_Generator_v17_Windows_32bit/dist/OPPS_Generator_v17_Windows_32bit.exe izdanje/
+          cp artefakti/OPPS_Generator_v17_Windows_64bit/izlaz_inst/OPPS_Generator_v17_Windows_Setup_64bit.exe izdanje/
+          cp artefakti/OPPS_Generator_v17_Windows_32bit/izlaz_inst/OPPS_Generator_v17_Windows_Setup_32bit.exe izdanje/
+          ARM=artefakti/OPPS_Generator_v17_Windows_ARM64/dist/OPPS_Generator_v17_Windows_ARM64.exe
           if [ -f "$ARM" ]; then cp "$ARM" izdanje/; else echo "::warning::ARM64 .exe nije napravljen"; fi
-          ARMI=artefakti/OPPS_Generator_v17_ARM64/izlaz_inst/OPPS_Generator_v17_Setup_ARM64.exe
+          ARMI=artefakti/OPPS_Generator_v17_Windows_ARM64/izlaz_inst/OPPS_Generator_v17_Windows_Setup_ARM64.exe
           if [ -f "$ARMI" ]; then cp "$ARMI" izdanje/; else echo "::warning::ARM64 installer nije napravljen"; fi
           cp artefakti/OPPS_Generator_v17_Mac_arm64/OPPS_Generator_v17_Mac_arm64.zip izdanje/
           cp artefakti/OPPS_Generator_v17_Mac_Intel/OPPS_Generator_v17_Mac_Intel.zip izdanje/
-          cp artefakti/OPPS_Generator_v17_64bit/kreiranje_exe_uputstvo.txt izdanje/
+          cp artefakti/OPPS_Generator_v17_Windows_64bit/kreiranje_exe_uputstvo.txt izdanje/
           # kontrolne sume: program pri automatskom ažuriranju proverava skinuti fajl
           (cd izdanje && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
           # „Šta je novo“ = odeljak ove verzije iz CHANGELOG.md
@@ -312,9 +312,9 @@ jobs:
 
           | Fajl | Za koga |
           |---|---|
-          | **OPPS_Generator_v17_Setup_64bit.exe** | 64-bitni Windows 10/11 — preporučeno |
-          | **OPPS_Generator_v17_Setup_32bit.exe** | 32-bitni Windows — sve osim taba „Grafikoni“ |
-          | **OPPS_Generator_v17_Setup_ARM64.exe** | Windows 11 na ARM procesoru (Snapdragon, Surface Pro X) |
+          | **OPPS_Generator_v17_Windows_Setup_64bit.exe** | 64-bitni Windows 10/11 — preporučeno |
+          | **OPPS_Generator_v17_Windows_Setup_32bit.exe** | 32-bitni Windows — sve osim taba „Grafikoni“ |
+          | **OPPS_Generator_v17_Windows_Setup_ARM64.exe** | Windows 11 na ARM procesoru (Snapdragon, Surface Pro X) |
 
           - Instalira se samo za vaš nalog, ne traži administratora.
           - Podaci su u `Dokumenti\OPPS Generator` i ostaju i posle deinstalacije.
@@ -324,9 +324,9 @@ jobs:
 
           | Fajl | Za koga |
           |---|---|
-          | **OPPS_Generator_v17_64bit.exe** | 64-bitni Windows 10/11 |
-          | **OPPS_Generator_v17_32bit.exe** | 32-bitni Windows — sve osim taba „Grafikoni“ |
-          | **OPPS_Generator_v17_ARM64.exe** | Windows 11 na ARM procesoru |
+          | **OPPS_Generator_v17_Windows_64bit.exe** | 64-bitni Windows 10/11 |
+          | **OPPS_Generator_v17_Windows_32bit.exe** | 32-bitni Windows — sve osim taba „Grafikoni“ |
+          | **OPPS_Generator_v17_Windows_ARM64.exe** | Windows 11 na ARM procesoru |
 
           - .exe stavite u npr. `Dokumenti\OPPS\` (NE u Program Files) i pokrenite.
           - Program pored .exe pravi folder `podaci` (baza, backup, log).
@@ -352,8 +352,8 @@ jobs:
           - Obe Mac verzije su prošle testove i samoproveru pre objavljivanja.
           BELESKE
           sed -i 's/^          //' beleske.md
-          [ -f izdanje/OPPS_Generator_v17_ARM64.exe ] || sed -i '/v17_ARM64.exe/d' beleske.md
-          [ -f izdanje/OPPS_Generator_v17_Setup_ARM64.exe ] || sed -i '/Setup_ARM64.exe/d' beleske.md
+          [ -f izdanje/OPPS_Generator_v17_Windows_ARM64.exe ] || sed -i '/Windows_ARM64.exe/d' beleske.md
+          [ -f izdanje/OPPS_Generator_v17_Windows_Setup_ARM64.exe ] || sed -i '/Setup_ARM64.exe/d' beleske.md
           echo "- Program sam nudi ažuriranje kad izađe nova verzija (Pomoć → Proveri i ažuriraj)." >> beleske.md
           gh release create "$TAG" izdanje/* \
             --repo "$GITHUB_REPOSITORY" \

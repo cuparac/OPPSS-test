@@ -169,9 +169,9 @@ def ime_fajla_izdanja(vrsta: Optional[str] = None) -> Optional[str]:
     """Ime fajla u izdanju koji odgovara ovom programu (ista vrsta i arhitektura)."""
     vrsta = vrsta or vrsta_programa()
     if vrsta == "portable":
-        return "OPPS_Generator_v17_%s.exe" % _windows_arhitektura()
+        return "OPPS_Generator_v17_Windows_%s.exe" % _windows_arhitektura()
     if vrsta == "instaliran":
-        return "OPPS_Generator_v17_Setup_%s.exe" % _windows_arhitektura()
+        return "OPPS_Generator_v17_Windows_Setup_%s.exe" % _windows_arhitektura()
     if vrsta == "mac":
         import platform
         return "OPPS_Generator_v17_Mac_%s.zip" % ("arm64" if platform.machine() == "arm64" else "Intel")

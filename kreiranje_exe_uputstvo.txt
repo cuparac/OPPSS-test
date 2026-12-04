@@ -2,7 +2,7 @@
 KREIRANJE .exe FAJLA ZA WINDOWS — OPPS Generator v17
 ================================================================================
 
-Rezultat je jedan fajl, npr. OPPS_Generator_v17_64bit.exe, koji radi na
+Rezultat je jedan fajl, npr. OPPS_Generator_v17_Windows_64bit.exe, koji radi na
 Windows računaru BEZ instaliranog Pythona. Zvanična šema opps.xsd je u njemu.
 
 .exe se pravi NA Windows računaru (na Mac-u ili Linux-u ne može). Python je
@@ -18,10 +18,10 @@ se pošalje oznaka verzije:
 GitHub tada napravi sve .exe (64-bit, 32-bit, ARM64) i Mac aplikacije,
 pokrene testove i samoproveru, i tek ako sve prođe objavi Release.
 
-Release ima i Windows INSTALLER (OPPS_Generator_v17_Setup_....exe) —
+Release ima i Windows INSTALLER (OPPS_Generator_v17_Windows_Setup_....exe) —
 posebna verzija koja se instalira (brže se pokreće). NAPRAVI_EXE.bat pravi
 samo portable .exe; installer pravi GitHub (Inno Setup, installer/opps.iss).
-Ikonica: ikone/ikona.ico (nacrtana skriptom alati/napravi_ikonu.py).
+Ikonica: ikone/ikona.ico (iz ikone/izvor.png, skripta alati/pripremi_ikonu.py).
 
 
 ================================================================================
@@ -113,7 +113,7 @@ Program pravi folder "podaci" PORED .exe fajla (baza, backup, log) i predlaže
 folder "prijave" za XML. Zato .exe treba da bude u folderu u koji korisnik
 sme da piše, na primer:
 
-    C:\Users\<korisnik>\Documents\OPPS\OPPS_Generator_v17_64bit.exe
+    C:\Users\<korisnik>\Documents\OPPS\OPPS_Generator_v17_Windows_64bit.exe
 
 NE stavljajte ga u C:\Program Files (tamo Windows ne dozvoljava upis).
 Na radnu površinu stavite PREČICU do .exe (desni klik → Send to → Desktop),
@@ -170,7 +170,7 @@ Rešenje:  Pogledajte podaci\opps_generator.log pored .exe
 
 Problem: Niste sigurni da li .exe radi na nekom računaru
 Rešenje:  U cmd-u, u folderu sa .exe:
-              OPPS_Generator_v17_64bit.exe --samotest rezultat.txt
+              OPPS_Generator_v17_Windows_64bit.exe --samotest rezultat.txt
           pa otvorite rezultat.txt. Prvi red mora biti "SVE U REDU".
           Samoprovera ne dira vaše podatke.
 

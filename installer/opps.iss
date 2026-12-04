@@ -43,7 +43,7 @@ ArchitecturesAllowed={#Arh}
 ArchitecturesInstallIn64BitMode={#Arh}
 #endif
 OutputDir=..\izlaz_inst
-OutputBaseFilename=OPPS_Generator_v17_Setup_{#Naziv}
+OutputBaseFilename=OPPS_Generator_v17_Windows_Setup_{#Naziv}
 SetupIconFile=..\ikone\ikona.ico
 UninstallDisplayIcon={app}\OPPS Generator.exe
 UninstallDisplayName=OPPS Generator

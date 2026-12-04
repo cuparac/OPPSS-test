@@ -523,9 +523,11 @@ class TestAutoAzuriranje(unittest.TestCase):
     def test_sume_i_imena(self):
         from model import azuriranje as a
         h = "a" * 64
-        self.assertEqual(a.procitaj_sume("%s  OPPS_Generator_v17_64bit.exe\n" % h),
-                         {"OPPS_Generator_v17_64bit.exe": h})
-        self.assertEqual(a.ime_fajla_izdanja("instaliran")[:24], "OPPS_Generator_v17_Setup")
+        self.assertEqual(a.procitaj_sume("%s  OPPS_Generator_v17_Windows_64bit.exe\n" % h),
+                         {"OPPS_Generator_v17_Windows_64bit.exe": h})
+        with mock.patch.object(a, "_windows_arhitektura", lambda: "64bit"):
+            self.assertEqual(a.ime_fajla_izdanja("instaliran"), "OPPS_Generator_v17_Windows_Setup_64bit.exe")
+            self.assertEqual(a.ime_fajla_izdanja("portable"), "OPPS_Generator_v17_Windows_64bit.exe")
         self.assertIsNone(a.ime_fajla_izdanja("izvorni"))
         self.assertEqual(a.vrsta_programa(), "izvorni")
 
