@@ -27,6 +27,20 @@ uprave Republike Srbije.
 
 ## Šta je novo u v17
 
+**17.3**
+- **Uvoz iz Excel-a** (`.xlsx` i stari `.xls`) pored CSV-a, **izvoz u Excel** i
+  **prazan Excel šablon** za popunjavanje. Nula na početku JMBG-a se ne gubi.
+- **Backup i u OneDrive / Google Drive / iCloud / Dropbox / USB**, po izboru
+  (Datoteka → Gde se čuva backup). Podrazumevano je i dalje samo lokalno.
+- **Spisak svih opština u Srbiji** u formi: kucaš „sab“ i strelicom nadole biraš
+  Šabac. Na vrhu su opštine koje već koristiš. Može da se upiše i nešto van spiska.
+- **Obaveštenje o novoj verziji** (jednom dnevno, tiho bez interneta) i
+  Pomoć → Proveri da li postoji nova verzija.
+- Statistika ima klizač (ne izlazi van prozora).
+- Mac: podaci su sada u `~/Library/Application Support/OPPS Generator`
+  (podaci iz 17.2 se sami prenose).
+
+**17.0–17.2**
 - **XML po zvaničnoj šemi.** Prethodne verzije pravile su XML po netačnoj šemi
   koju portal ne bi prihvatio. Sada se XML pravi tačno po zvaničnoj šemi
   `opps.xsd` i proverava se protiv nje pre snimanja.
@@ -65,7 +79,9 @@ Sa GitHub-a, **Releases**:
 
 (Apple meni → About This Mac: „Chip: Apple M…“ ili „Processor: Intel…“.) Raspakuj i
 prevuci **OPPS Generator** u Applications. Python nije potreban. Podaci su u
-**Documents → OPPS Generator** (aplikacija ne piše u sebe). Prvo pokretanje:
+skrivenom folderu `~/Library/Application Support/OPPS Generator` (u programu:
+**Alat → Otvori folder sa podacima**). Aplikacija ne piše u samu sebe: to bi
+pokvarilo potpis i podaci bi nestali pri zameni novom verzijom. Prvo pokretanje:
 System Settings → Privacy & Security → „Open Anyway“ (aplikacija nije
 potpisana Apple sertifikatom).
 
@@ -177,8 +193,8 @@ Napravljeni fajl se uploaduje na ePorezi.
 
 ## Uvoz i izvoz
 
-**Datoteka → Uvoz CSV / Uvezi XML prijavu** uvozi unose u *izabranog
-podnosioca i godinu*:
+**Datoteka → Uvoz iz Excel-a ili CSV-a** (`.xlsx`, `.xls`, `.csv`) i
+**Uvezi XML prijavu** uvoze unose u *izabranog podnosioca i godinu*:
 
 - svaki red se proverava istim pravilima kao ručni unos
 - ako ijedan red ima grešku, **ne uvozi se ništa**, a prikazuje se spisak
@@ -186,6 +202,14 @@ podnosioca i godinu*:
 - unosi koji već postoje se preskaču, pa ponovni uvoz istog fajla ne pravi
   duplikate
 - pre uvoza se pravi backup
+
+**Excel:** najlakše je da napraviš **Datoteka → Prazan Excel šablon za uvoz**,
+popuniš list „Unosi“ i uvezeš ga. Kolone JMBG i telefon su u šablonu tekstualne,
+pa Excel ne briše nulu na početku (a i kad je obriše, program je vraća prema
+dužini JMBG/PIB-a). Prvi red su nazivi kolona; mogu biti čitljivi („JMBG / PIB /
+EBS“, „Opština“, „Datum OD“…) ili tehnički (`identifikator`, `opstina`…). Iznad
+naziva kolona sme da postoji naslov. Vrsta identifikatora može da se piše kao
+`JMBG`, `PIB`, `EBS` ili 1/0/5. **Izvoz u Excel** pravi fajl istog oblika.
 
 **CSV format** (separator `;`, UTF-8; ovakav fajl pravi i **Izvoz CSV**):
 
@@ -227,7 +251,17 @@ Automatski backup se pravi:
 - pre brisanja svih unosa ili podnosioca
 - pre prenosa starih baza
 
-Ručni backup u izabrani folder (npr. na USB): **Datoteka → Backup baze**.
+Backup se pravi i pri zatvaranju programa, ako je bilo izmena.
+
+**Backup van računara:** **Datoteka → Gde se čuva backup** nudi pronađene
+foldere OneDrive, Google Drive, iCloud Drive i Dropbox, ili bilo koji drugi
+folder (USB, mrežni disk). Svaki backup se tada pravi lokalno **i** kopira u
+`<izabrani folder>/OPPS Generator backup/` (i tamo poslednjih 30). Program ne
+razgovara sa OneDrive-om/Google-om: kopira u njihov folder, a njihova
+aplikacija šalje na internet. Ako kopiranje ne uspe (npr. USB nije ubačen),
+program to kaže pri sledećem pokretanju.
+
+Ručni backup u izabrani folder (npr. na USB): **Datoteka → Backup u izabrani folder**.
 
 **Vraćanje backup-a:** zatvori program, zameni `podaci/opps.db` željenim
 fajlom iz `podaci/backup/` (preimenuj ga u `opps.db`) i ponovo pokreni program.
@@ -258,7 +292,7 @@ fajlom iz `podaci/backup/` (preimenuj ga u `opps.db`) i ponovo pokreni program.
 ### Struktura
 
 ```
-v17/
+OPPSS-test/
 ├── opps_generator_gui.py   # ulazna tačka
 ├── controller.py           # poslovna logika (Controller, UndoStack)
 ├── opps.xsd                # zvanična šema Poreske uprave
@@ -266,6 +300,11 @@ v17/
 ├── samotest.py             # samoprovera spakovanog .exe (--samotest)
 ├── model/
 │   ├── putanje.py          # folder programa, podaci, backup, log, xsd
+│   ├── verzija.py          # broj verzije (mora da odgovara tagu na GitHub-u)
+│   ├── excel.py            # uvoz/izvoz .xlsx/.xls, šablon, čitljivi nazivi kolona
+│   ├── opstine.py          # spisak opština i gradova Srbije
+│   ├── backup_lokacije.py  # pronalaženje OneDrive/Google Drive/iCloud/Dropbox foldera
+│   ├── azuriranje.py       # provera nove verzije (GitHub Releases)
 │   ├── database.py         # SQLite: podnosilac, podnosilac_godina, unosi, meta; uvoz; prenos starih baza
 │   ├── validacije.py       # pravila polja (proveri_unos, proveri_podnosioca), JMBG/PIB, datumi
 │   └── xml_generator.py    # XML po opps.xsd, čitanje XML prijave, HTML/PDF izveštaj
@@ -293,6 +332,15 @@ podatke ne diraju. Pokrivaju sledeće:
 - backup
 - unos kroz pravi prozor
 
+### Nova verzija programa (Release)
+
+1. U `model/verzija.py` povećaj `VERZIJA` (npr. `"17.4"`), dopuni CHANGELOG i STATUS.md.
+2. `git commit`, pa `git tag v17.4` i `git push origin main v17.4`.
+3. GitHub (Actions) proveri da tag odgovara `VERZIJA`, pokrene testove, napravi
+   Windows `.exe` (64/32) i Mac aplikacije (M/Intel), proveri svaku i objavi Release.
+
+Običan push na `main` pokreće samo testove (jedan kratak posao), bez build-a.
+
 ### Nova verzija šeme
 
 Ako Poreska uprava objavi novu `opps.xsd`, stavi je pored programa (ima prednost
@@ -317,7 +365,9 @@ paketom.
 | Ne vidim unose | proveri izabranog podnosioca i godinu; proveri da li je uključen filter (narandžasta poruka gore desno) |
 | XML nije napravljen | pročitaj spisak grešaka, ispravi unose (dvoklik) i probaj ponovo |
 | Neočekivana greška | detalji su u `podaci/opps_generator.log` |
+| Uvoz iz Excel-a: „nedostaje kolona“ | prvi red mora imati nazive kolona; najlakše je krenuti od praznog šablona |
+| Backup u OneDrive/Google Drive ne uspeva | proveri da li je njihova aplikacija pokrenuta i folder postoji; ponovo izaberi u Datoteka → Gde se čuva backup |
 
 ---
 
-**Licenca:** MIT · **Autor:** cuparac · **Verzija:** 17.0
+**Licenca:** MIT · **Autor:** cuparac · **Verzija:** 17.3

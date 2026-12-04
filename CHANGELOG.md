@@ -4,6 +4,40 @@ Sve značajne izmene OPPSS Generatora su dokumentovane u ovom fajlu.
 
 ---
 
+## [17.3] — 2026-12-04
+
+### Novo
+- **Uvoz iz Excel-a** (`.xlsx` preko openpyxl, stari `.xls` preko xlrd) i iz CSV-a
+  istim menijem (Datoteka → Uvoz iz Excel-a ili CSV-a). Nazivi kolona mogu biti
+  čitljivi ili tehnički; zaglavlje se traži u prvih 10 redova; prazni redovi se
+  preskaču. Nula na početku JMBG/PIB-a i telefona se vraća ako ju je Excel
+  obrisao; datumske ćelije i brojevi `15000.0` se pravilno čitaju; vrsta
+  identifikatora može biti `JMBG`/`PIB`/`EBS`.
+- **Izvoz u Excel (.xlsx)** i **prazan Excel šablon** sa listom „Uputstvo“ i primerom.
+- **Backup van računara po izboru:** OneDrive, Google Drive, iCloud Drive, Dropbox
+  (sami se pronalaze) ili bilo koji folder. Lokalni backup ostaje uvek. Greška pri
+  kopiranju se prijavljuje pri sledećem pokretanju. Backup i pri zatvaranju, ako
+  je bilo izmena.
+- **Spisak svih opština u Srbiji** (201: opštine, gradovi, gradske opštine,
+  Kosovo i Metohija) u formi, sa filtriranjem dok se kuca, bez obzira na kvačice;
+  najčešće korišćene opštine su na vrhu.
+- **Provera nove verzije** na GitHub Releases, jednom dnevno u pozadini, bez
+  slanja ikakvih podataka; ručno: Pomoć → Proveri da li postoji nova verzija.
+- Broj verzije na jednom mestu (`model/verzija.py`), u naslovu prozora i u
+  „O aplikaciji“.
+
+### Izmene
+- **Mac:** podaci se čuvaju u `~/Library/Application Support/OPPS Generator`
+  umesto u `Documents`. Postojeći podaci iz 17.2 se pri prvom pokretanju
+  kopiraju; stari folder ostaje netaknut, uz belešku.
+- Statistika ima klizač i dugme Zatvori; iznosi sa razdvajanjem hiljada.
+- GitHub: `main` je glavna grana. Push na `main` pokreće samo testove; tag
+  verzije pokreće build, samoproveru i Release (pre su se build-ovi pokretali
+  dva puta kad se pošalju i grana i tag). Tag mora da odgovara `VERZIJA`.
+- Samoprovera `.exe`/`.app` proverava i Excel (openpyxl, xlrd).
+
+---
+
 ## [17.0] — 2026-12-03
 
 Verzija pripremljena za upotrebu kao glavni program za unos. Nastala posle

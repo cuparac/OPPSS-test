@@ -21,16 +21,42 @@ def _mac_aplikacija() -> bool:
             and ".app/Contents/" in os.path.abspath(sys.executable))
 
 
+def _prenesi_iz_documents(novi: str) -> None:
+    """v17.2 je na Mac-u čuvao podatke u ~/Documents/OPPS Generator.
+
+    Prvi put kad se pokrene novija verzija, podaci se KOPIRAJU u novi folder.
+    Stari folder ostaje netaknut (uz belešku), da ništa ne može da se izgubi.
+    """
+    import shutil
+    stari = os.path.join(os.path.expanduser("~"), "Documents", "OPPS Generator")
+    if not os.path.isfile(os.path.join(stari, "podaci", "opps.db")):
+        return
+    try:
+        shutil.copytree(stari, novi)
+        with open(os.path.join(stari, "PROCITAJ - podaci su preneti.txt"), "w",
+                  encoding="utf-8") as f:
+            f.write("OPPS Generator od verzije 17.3 čuva podatke u:\n%s\n\n"
+                    "Ovaj folder je stara kopija. Kad proverite da je sve na mestu,\n"
+                    "možete ga obrisati.\n" % novi)
+    except OSError:
+        shutil.rmtree(novi, ignore_errors=True)
+
+
 def folder_programa() -> str:
     """Folder "programa": tu su ``podaci``, ``prijave`` i eventualna nova ``opps.xsd``.
 
     - Windows .exe: folder u kome je .exe
-    - Mac aplikacija (.app): ``~/Documents/OPPS Generator`` — aplikacija ne sme
-      da piše u sebe (kvari potpis, a u Applications nema dozvolu za upis)
+    - Mac aplikacija (.app): ``~/Library/Application Support/OPPS Generator``
+      — skriveni sistemski folder za podatke aplikacija. U samu aplikaciju se
+      ne piše: kvari potpis (macOS je onda ne pokreće) i podaci bi nestali
+      pri zameni aplikacije novom verzijom.
     - izvorni kod: folder projekta
     """
     if _mac_aplikacija():
-        putanja = os.path.join(os.path.expanduser("~"), "Documents", "OPPS Generator")
+        putanja = os.path.join(os.path.expanduser("~"), "Library", "Application Support",
+                               "OPPS Generator")
+        if not os.path.isdir(putanja):
+            _prenesi_iz_documents(putanja)
         os.makedirs(putanja, exist_ok=True)
         return putanja
     if getattr(sys, "frozen", False):

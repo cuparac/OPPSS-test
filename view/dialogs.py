@@ -361,46 +361,171 @@ class ProzorPretrage(tk.Toplevel):
 
 
 class ProzorStatistike(tk.Toplevel):
-    """Prozor za prikaz statistike unosa.
-
-    Attributes:
-        db: Database objekat.
-    """
+    """Statistika izabranog podnosioca i godine — sa klizačem (mnogo opština)."""
 
     def __init__(self, parent: tk.Widget, db: Database) -> None:
-        """Inicijalizuje ProzorStatistike.
-
-        Args:
-            parent: Roditeljski widget.
-            db: Database objekat.
-        """
         super().__init__(parent)
         self.title("Statistika")
         self.db = db
-        self.geometry("500x400")
+        self.geometry("520x480")
+        self.minsize(380, 300)
 
-        okvir = ttk.Frame(self, padding=10)
-        okvir.pack(fill="both", expand=True)
+        dugmad = ttk.Frame(self, padding=(10, 0, 10, 10))
+        dugmad.pack(side="bottom", fill="x")
+        ttk.Button(dugmad, text="Zatvori", command=self.destroy).pack(side="right")
+        self.bind("<Escape>", lambda e: self.destroy())
 
+        # Sadržaj u Canvas-u sa klizačem, da duga lista opština ne izađe van prozora
+        spoljni = ttk.Frame(self)
+        spoljni.pack(fill="both", expand=True)
+        platno = tk.Canvas(spoljni, highlightthickness=0)
+        klizac = ttk.Scrollbar(spoljni, orient="vertical", command=platno.yview)
+        platno.configure(yscrollcommand=klizac.set)
+        klizac.pack(side="right", fill="y")
+        platno.pack(side="left", fill="both", expand=True)
+        okvir = ttk.Frame(platno, padding=10)
+        prozor_id = platno.create_window((0, 0), window=okvir, anchor="nw")
+        okvir.bind("<Configure>", lambda e: platno.configure(scrollregion=platno.bbox("all")))
+        platno.bind("<Configure>", lambda e: platno.itemconfigure(prozor_id, width=e.width))
+
+        def tockic(e: tk.Event) -> None:
+            if e.num == 4 or e.delta > 0:
+                platno.yview_scroll(-1, "units")
+            else:
+                platno.yview_scroll(1, "units")
+        for dog in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.bind(dog, tockic)
+
+        fmt = lambda n: format(int(n or 0), ",").replace(",", ".")
         stat = db.statistika()
 
-        ttk.Label(okvir, text="STATISTIKA", font=("Segoe UI", 14, "bold")).pack(pady=10)
-
-        ttk.Label(okvir, text=f"Ukupno unosa: {stat['ukupno']}", font=("Segoe UI", 11)).pack(anchor="w")
-        ttk.Label(okvir, text=f"Ukupan iznos: {stat['ukupan_iznos']} RSD", font=("Segoe UI", 11)).pack(anchor="w")
+        ttk.Label(okvir, text="STATISTIKA", font=("Segoe UI", 14, "bold")).pack(pady=(0, 10))
+        ttk.Label(okvir, text="Ukupno unosa: %s" % fmt(stat["ukupno"]),
+                  font=("Segoe UI", 11)).pack(anchor="w")
+        ttk.Label(okvir, text="Ukupan iznos: %s RSD" % fmt(stat["ukupan_iznos"]),
+                  font=("Segoe UI", 11)).pack(anchor="w")
 
         ttk.Separator(okvir, orient="horizontal").pack(fill="x", pady=10)
-
         ttk.Label(okvir, text="Po vrsti prometa:", font=("Segoe UI", 10, "bold")).pack(anchor="w")
-        for v in stat['po_vrsti_prometa']:
-            vrsta = "Poljoprivreda" if str(v['vrsta_prometa']) == '1' else "Sirovine"
-            ttk.Label(okvir, text=f"  {vrsta}: {v['broj']} unosa, {v['iznos']} RSD").pack(anchor="w")
+        for v in stat["po_vrsti_prometa"]:
+            vrsta = VRSTE_PROMETA.get(str(v["vrsta_prometa"]), str(v["vrsta_prometa"]))
+            ttk.Label(okvir, text="  %s: %s unosa, %s RSD"
+                      % (vrsta, fmt(v["broj"]), fmt(v["iznos"]))).pack(anchor="w")
 
         ttk.Separator(okvir, orient="horizontal").pack(fill="x", pady=10)
+        ttk.Label(okvir, text="Po opštini (%d):" % len(stat["po_opstini"]),
+                  font=("Segoe UI", 10, "bold")).pack(anchor="w")
+        for v in stat["po_opstini"]:
+            ttk.Label(okvir, text="  %s: %s unosa, %s RSD"
+                      % (v["opstina"], fmt(v["broj"]), fmt(v["iznos"]))).pack(anchor="w")
 
-        ttk.Label(okvir, text="Po opštini:", font=("Segoe UI", 10, "bold")).pack(anchor="w")
-        for v in stat['po_opstini']:
-            ttk.Label(okvir, text=f"  {v['opstina']}: {v['broj']} unosa, {v['iznos']} RSD").pack(anchor="w")
+
+class ProzorBackupa(tk.Toplevel):
+    """Podešavanje gde se čuva backup: samo lokalno ili i u OneDrive/Google Drive/folder."""
+
+    def __init__(self, parent: tk.Widget, db: Database) -> None:
+        from model.backup_lokacije import folder_za_backup, pronadji_cloud_foldere
+        from model.putanje import folder_backupa
+        super().__init__(parent)
+        self.title("Gde se čuva backup")
+        self.db = db
+        self.transient(parent)
+        self.resizable(False, False)
+        self._folder_za_backup = folder_za_backup
+
+        okvir = ttk.Frame(self, padding=15)
+        okvir.pack(fill="both", expand=True)
+        ttk.Label(okvir, text="Backup baze", font=("Segoe UI", 13, "bold")).pack(anchor="w")
+        ttk.Label(okvir, wraplength=520, justify="left", text=(
+            "Program pravi backup pri pokretanju, pre brisanja i uvoza i pri zatvaranju "
+            "(ako je bilo izmena). Čuva se poslednjih 30.\n\n"
+            "Lokalni backup na ovom računaru se pravi UVEK:\n%s\n\n"
+            "Ako izaberete OneDrive, Google Drive ili drugi folder (USB, mrežni disk), "
+            "program svaki backup kopira i tamo. OneDrive / Google Drive ga zatim sami "
+            "pošalju na internet — tako baza preživi i kvar ili krađu računara."
+            % folder_backupa())).pack(anchor="w", pady=(6, 10))
+
+        self.izbor = tk.StringVar(value=db.dodatni_backup_folder())
+        ttk.Radiobutton(okvir, text="Samo lokalno (na ovom računaru)", value="",
+                        variable=self.izbor).pack(anchor="w")
+        poznati = set()
+        for naziv, putanja in pronadji_cloud_foldere():
+            poznati.add(putanja)
+            ttk.Radiobutton(okvir, text="%s  —  %s" % (naziv, putanja), value=putanja,
+                            variable=self.izbor).pack(anchor="w")
+        if not poznati:
+            ttk.Label(okvir, foreground="gray", wraplength=520, text=(
+                "OneDrive / Google Drive nisu pronađeni na ovom računaru. Ako ih koristite, "
+                "instalirajte njihovu aplikaciju za računar, ili izaberite njihov folder "
+                "ispod.")).pack(anchor="w", pady=(2, 2))
+
+        red = ttk.Frame(okvir)
+        red.pack(anchor="w", fill="x", pady=(4, 0))
+        self.rb_drugi = ttk.Radiobutton(red, text="Drugi folder:", value="__drugi__",
+                                        variable=self.izbor)
+        self.rb_drugi.pack(side="left")
+        trenutni = db.dodatni_backup_folder()
+        self.drugi = tk.StringVar(value=trenutni if trenutni and trenutni not in poznati else "")
+        if self.drugi.get():
+            self.izbor.set("__drugi__")
+        ttk.Entry(red, textvariable=self.drugi, width=42).pack(side="left", padx=4)
+        ttk.Button(red, text="Izaberi...", command=self._izaberi).pack(side="left")
+
+        poslednji = db.meta("backup_dodatni_poslednji", "") or "još nije"
+        greska = db.meta("backup_dodatni_greska", "") or ""
+        status = "Poslednja kopija van računara: %s" % poslednji
+        ttk.Label(okvir, text=status, foreground="gray").pack(anchor="w", pady=(10, 0))
+        if greska:
+            ttk.Label(okvir, text="Poslednja kopija NIJE uspela: %s" % greska,
+                      foreground="red", wraplength=520).pack(anchor="w")
+
+        dugmad = ttk.Frame(okvir)
+        dugmad.pack(fill="x", pady=(14, 0))
+        ttk.Button(dugmad, text="Sačuvaj i napravi backup sada",
+                   command=self._sacuvaj).pack(side="left")
+        ttk.Button(dugmad, text="Otkaži", command=self.destroy).pack(side="right")
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.grab_set()
+
+    def _izaberi(self) -> None:
+        from tkinter import filedialog
+        f = filedialog.askdirectory(parent=self, title="Folder za backup (OneDrive, Google Drive, USB...)")
+        if f:
+            self.drugi.set(f)
+            self.izbor.set("__drugi__")
+
+    def _izabrani_folder(self) -> str:
+        v = self.izbor.get()
+        return self.drugi.get().strip() if v == "__drugi__" else v
+
+    def _sacuvaj(self) -> None:
+        import os
+        folder = self._izabrani_folder()
+        if self.izbor.get() == "__drugi__" and not folder:
+            messagebox.showerror("Backup", "Izaberite folder.", parent=self)
+            return
+        if folder:
+            try:
+                cilj = self._folder_za_backup(folder)
+                os.makedirs(cilj, exist_ok=True)
+                proba = os.path.join(cilj, ".opps_proba")
+                with open(proba, "w") as f:
+                    f.write("ok")
+                os.remove(proba)
+            except OSError as e:
+                messagebox.showerror("Backup", "U izabrani folder ne može da se piše:\n%s" % e,
+                                     parent=self)
+                return
+        self.db.postavi_dodatni_backup_folder(folder)
+        putanja = self.db.backup("rucno")
+        greska = self.db.meta("backup_dodatni_greska", "")
+        if putanja and not greska:
+            gde = ("\n\nKopija: %s" % self._folder_za_backup(folder)) if folder else ""
+            messagebox.showinfo("Backup", "Sačuvano. Backup je napravljen.%s" % gde, parent=self)
+            self.destroy()
+        else:
+            messagebox.showerror("Backup", "Backup nije uspeo:\n%s" % (greska or "vidi log"),
+                                 parent=self)
 
 
 class ProzorDuplikata(tk.Toplevel):

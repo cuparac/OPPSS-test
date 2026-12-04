@@ -15,6 +15,7 @@ from typing import Any, Dict, Optional
 
 import traceback
 
+from model.verzija import VERZIJA
 from model import (DUZINA_IDENTIFIKATORA, VRSTE_IDENTIFIKATORA, VRSTE_PROMETA,
                    datum_za_prikaz, proveri_podnosioca, validan_ebs, validan_jmbg, validan_pib)
 from view.widgets import DatumEntry, Kalendar, vezi_samo_cifre_telefon
@@ -35,7 +36,7 @@ class MainWindow(tk.Tk):
     def __init__(self) -> None:
         """Inicijalizuje glavnu aplikaciju (samo GUI)."""
         super().__init__()
-        self.title("OPPS Generator v17 - ePorezi prijava")
+        self.title("OPPS Generator %s - ePorezi prijava" % VERZIJA)
         self.geometry("1100x720")
 
         # Baza dolazi iz Controller-a (set_controller)
@@ -75,13 +76,17 @@ class MainWindow(tk.Tk):
         datoteka_meni.add_command(label="Napravi XML prijavu (Ctrl+G)", command=self.generisi)
         datoteka_meni.add_command(label="Uvezi XML prijavu...", command=self.import_xml)
         datoteka_meni.add_separator()
-        datoteka_meni.add_command(label="Izvoz CSV", command=self.export_csv)
-        datoteka_meni.add_command(label="Uvoz CSV...", command=self.import_csv)
+        datoteka_meni.add_command(label="Uvoz iz Excel-a ili CSV-a...", command=self.import_csv)
+        datoteka_meni.add_command(label="Izvoz u Excel (.xlsx)...", command=self.export_xlsx)
+        datoteka_meni.add_command(label="Izvoz CSV...", command=self.export_csv)
+        datoteka_meni.add_command(label="Prazan Excel šablon za uvoz...", command=self.sablon_xlsx)
         datoteka_meni.add_separator()
         datoteka_meni.add_command(label="Izveštaj (HTML)", command=self.export_html)
         datoteka_meni.add_command(label="PDF izveštaj", command=self.export_pdf)
         datoteka_meni.add_separator()
-        datoteka_meni.add_command(label="Backup baze", command=self.backup_baze)
+        datoteka_meni.add_command(label="Gde se čuva backup (OneDrive, Google Drive...)...",
+                                  command=self.podesi_backup)
+        datoteka_meni.add_command(label="Backup u izabrani folder...", command=self.backup_baze)
         datoteka_meni.add_separator()
         datoteka_meni.add_command(label="Izađi", command=self.quit)
 
@@ -111,6 +116,7 @@ class MainWindow(tk.Tk):
 
         pomoc_meni = tk.Menu(meni, tearoff=0)
         meni.add_cascade(label="Pomoć", menu=pomoc_meni)
+        pomoc_meni.add_command(label="Proveri da li postoji nova verzija", command=self.proveri_verziju)
         pomoc_meni.add_command(label="O aplikaciji (F1)", command=self.prikazi_about)
 
         # Dark theme toggle
@@ -379,6 +385,18 @@ class MainWindow(tk.Tk):
         if self.controller:
             self.controller.export_csv()
 
+    def export_xlsx(self) -> None:
+        if self.controller:
+            self.controller.export_xlsx()
+
+    def sablon_xlsx(self) -> None:
+        if self.controller:
+            self.controller.sablon_xlsx()
+
+    def proveri_verziju(self) -> None:
+        if self.controller:
+            self.controller.proveri_novu_verziju(rucno=True)
+
     def import_csv(self) -> None:
         """Delegira CSV import Controller-u."""
         if self.controller:
@@ -403,6 +421,11 @@ class MainWindow(tk.Tk):
         """Delegira generisanje XML-a Controller-u."""
         if self.controller:
             self.controller.generisi()
+
+    def podesi_backup(self) -> None:
+        if self.controller and self.db:
+            from view.dialogs import ProzorBackupa
+            ProzorBackupa(self, self.db)
 
     def backup_baze(self) -> None:
         """Delegira backup baze Controller-u."""
@@ -891,6 +914,34 @@ class MainWindow(tk.Tk):
     # ------------------------------------------------------------------
     # Forma za unos/izmenu osobe (GUI + delegacija validacije/snimanja)
     # ------------------------------------------------------------------
+    def _polje_opstine(self, roditelj: Any) -> ttk.Combobox:
+        """Opština: kuca se slobodno, a spisak (strelica nadole) se sužava na
+        opštine koje odgovaraju unetom tekstu. Na vrhu su one već korišćene."""
+        from model.opstine import OPSTINE, pretrazi
+        koriscene = []
+        if getattr(self, "db", None) is not None:
+            try:
+                koriscene = self.db.koriscene_opstine()
+            except Exception:  # noqa: BLE001
+                koriscene = []
+        sve = koriscene + [o for o in OPSTINE if o not in koriscene]
+        cb = ttk.Combobox(roditelj, values=sve, width=38)
+
+        def filtriraj(dogadjaj: Any) -> None:
+            if dogadjaj.keysym in ("Up", "Down", "Return", "Tab", "Escape", "ISO_Left_Tab"):
+                return
+            tekst = cb.get()
+            if not tekst.strip():
+                cb["values"] = sve
+                return
+            nadjene = pretrazi(tekst)
+            t = tekst.strip().lower()
+            svoje = [o for o in koriscene if t in o.lower() and o not in nadjene]
+            cb["values"] = svoje + nadjene
+
+        cb.bind("<KeyRelease>", filtriraj)
+        return cb
+
     def forma_osobe(self, podrazumevano: Optional[Dict[str, Any]] = None, indeks_izmene: Optional[int] = None) -> tk.Toplevel:
         """Otvara formu za unos/izmenu osobe.
 
@@ -917,7 +968,7 @@ class MainWindow(tk.Tk):
             ("id_tip", "Identifikator:", list(vrste_id.keys())),
             ("identifikator", "JMBG / PIB / EBS broj:", None),
             ("ime_naziv", "Ime i prezime / Naziv:", None),
-            ("opstina", "Opstina:", None),
+            ("opstina", "Opština:", None),
             ("adresa", "Adresa:", None),
             ("email_osobe", "E-pošta (nije obavezno):", None),
             ("telefon", "Broj telefona:", None),
@@ -938,6 +989,9 @@ class MainWindow(tk.Tk):
                 de = DatumEntry(okvir, width=40)
                 de.grid(row=row, column=1, padx=10, pady=4)
                 entries[key] = de
+            elif key == "opstina":
+                entries[key] = self._polje_opstine(okvir)
+                entries[key].grid(row=row, column=1, padx=10, pady=4)
             else:
                 e = ttk.Entry(okvir, width=40)
                 e.grid(row=row, column=1, padx=10, pady=4)

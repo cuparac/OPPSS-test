@@ -1,15 +1,15 @@
-# Pravi OPPS_Generator_v17_64bit.exe i _32bit.exe na Windows-u.
-# Pokreće se na svaki push na granu v17, ili ručno (Actions → Napravi exe → Run workflow).
-# Gotovi .exe fajlovi: Actions → poslednji build → Artifacts (na dnu stranice).
+# Push na main → samo testovi (brzo, jedan posao).
+# Tag verzije (npr. v17.3) → testovi, Windows .exe (64/32-bit), Mac .app
+# (M čip / Intel), samoprovera svakog, pa GitHub Release za direktno skidanje:
+#     git tag v17.3 && git push origin main v17.3
+# Ručno (Actions → Napravi exe → Run workflow) → svi build-ovi, bez Release-a.
 #
-# RELEASE: kad se pošalje tag verzije (npr. v17.0), posle uspešnog build-a i
-# samoprovere pravi se GitHub Release sa oba .exe za direktno skidanje:
-#     git tag v17.1 && git push origin v17.1
+# Tag mora da odgovara VERZIJA u model/verzija.py (inače se build prekida).
 name: Napravi exe
 
 on:
   push:
-    branches: [v17]
+    branches: [main]
     tags: ["v*.*"]
   workflow_dispatch:
 
@@ -17,7 +17,38 @@ permissions:
   contents: read
 
 jobs:
+  testovi:
+    name: Testovi
+    if: github.event_name == 'push' && github.ref_type == 'branch'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Instalacija paketa
+        run: python -m pip install -r requirements.txt
+      - name: Testovi
+        run: python -m unittest discover -s tests -v
+
+  verzija:
+    name: Provera oznake verzije
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tag = VERZIJA u programu
+        run: |
+          V=$(sed -n 's/^VERZIJA = "\(.*\)"/\1/p' model/verzija.py)
+          echo "Tag: $GITHUB_REF_NAME, program: $V"
+          if [ "$GITHUB_REF_NAME" != "v$V" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME ne odgovara VERZIJA = $V u model/verzija.py"
+            exit 1
+          fi
+
   exe:
+    needs: [verzija]
+    if: always() && github.ref_type != 'branch' && needs.verzija.result != 'failure'
     name: Windows ${{ matrix.bita }}-bit
     runs-on: windows-latest
     strategy:
@@ -39,7 +70,7 @@ jobs:
       - name: Instalacija paketa
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "lxml>=4.6" reportlab pyinstaller
+          python -m pip install "lxml>=4.6" reportlab openpyxl xlrd pyinstaller
 
       - name: Matplotlib (grafikoni, samo 64-bit)
         if: matrix.bita == 64
@@ -81,6 +112,8 @@ jobs:
           retention-days: 30
 
   mac:
+    needs: [verzija]
+    if: always() && github.ref_type != 'branch' && needs.verzija.result != 'failure'
     name: Mac ${{ matrix.naziv }}
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -103,7 +136,7 @@ jobs:
       - name: Instalacija paketa
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "lxml>=4.6" reportlab matplotlib pyinstaller
+          python -m pip install "lxml>=4.6" reportlab matplotlib openpyxl xlrd pyinstaller
 
       - name: numpy za starije macOS (samo Intel)
         if: matrix.arch == 'x86_64'
@@ -147,7 +180,7 @@ jobs:
   release:
     name: GitHub Release
     needs: [exe, mac]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -177,6 +210,7 @@ jobs:
 
           - Ne treba instalacija: .exe stavite u npr. `Dokumenti\OPPS\` (NE u Program Files) i pokrenite.
           - Program pored .exe pravi folder `podaci` (baza, backup, log).
+          - Backup može dodatno da ide u OneDrive / Google Drive: Datoteka → Gde se čuva backup.
           - Pri prvom pokretanju Windows može da upozori („Windows protected your PC“): More info → Run anyway.
           - Oba .exe su prošla testove i samoproveru na Windows-u pre objavljivanja.
 
@@ -190,7 +224,8 @@ jobs:
           Koji imam? Apple meni → About This Mac: „Chip: Apple M…“ = arm64, „Processor: Intel…“ = Intel.
 
           - Raspakujte (dvoklik na zip) i prevucite **OPPS Generator** u Applications.
-          - Podaci (baza, backup, log) su u **Documents → OPPS Generator**.
+          - Podaci (baza, backup, log) su u skrivenom folderu `~/Library/Application Support/OPPS Generator`
+            (u programu: Alat → Otvori folder sa podacima). Podaci iz v17.2 (Documents) prenose se sami.
           - Prvo pokretanje: macOS kaže da ne može da proveri aplikaciju. Otvorite
             System Settings → Privacy & Security → dole „Open Anyway“.
           - Obe Mac verzije su prošle testove i samoproveru pre objavljivanja.

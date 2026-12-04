@@ -19,6 +19,7 @@ import datetime
 import glob
 import logging
 import os
+import shutil
 import sqlite3
 from contextlib import contextmanager
 from typing import Any, Dict, Iterator, List, Optional, Tuple
@@ -67,6 +68,16 @@ def normalizuj_unos(podaci: Dict[str, Any]) -> Dict[str, Any]:
     return r
 
 
+def _ocisti_stare_backupe(folder: str) -> None:
+    """Čuva poslednjih BROJ_BACKUPA backup-ova u folderu."""
+    stari = sorted(glob.glob(os.path.join(folder, "opps_*.db")))
+    for f in stari[:-BROJ_BACKUPA]:
+        try:
+            os.remove(f)
+        except OSError as e:
+            logger.warning("Ne mogu da obrišem stari backup %s: %s", f, e)
+
+
 class Database:
     """SQLite baza (jedan fajl za sve podnosioce i godine)."""
 
@@ -80,6 +91,8 @@ class Database:
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.podnosilac_id: Optional[int] = None
         self.godina: Optional[str] = None
+        # Da li je u ovom radu bilo izmena podataka (za backup pri zatvaranju).
+        self.bilo_izmena = False
         if napravi_backup and not nova:
             self.backup("pokretanje")
         self.kreiraj_tabele()
@@ -132,13 +145,15 @@ class Database:
             c.execute("INSERT OR IGNORE INTO meta VALUES ('verzija_seme', ?)", (str(VERZIJA_SEME),))
 
     @contextmanager
-    def transakcija(self) -> Iterator[sqlite3.Cursor]:
+    def transakcija(self, menja_podatke: bool = True) -> Iterator[sqlite3.Cursor]:
         """Sve unutar bloka se upisuje ili ništa (rollback na grešku)."""
         c = self.conn.cursor()
         try:
             c.execute("BEGIN")
             yield c
             c.execute("COMMIT")
+            if menja_podatke:
+                self.bilo_izmena = True
         except BaseException:
             if self.conn.in_transaction:
                 c.execute("ROLLBACK")
@@ -164,12 +179,8 @@ class Database:
                 self.conn.backup(dst)
             dst.close()
             if folder is None:
-                stari = sorted(glob.glob(os.path.join(cilj_folder, "opps_*.db")))
-                for f in stari[:-BROJ_BACKUPA]:
-                    try:
-                        os.remove(f)
-                    except OSError as e:
-                        logger.warning("Ne mogu da obrišem stari backup %s: %s", f, e)
+                _ocisti_stare_backupe(cilj_folder)
+                self._kopiraj_u_dodatni_folder(cilj)
             logger.info("Backup baze: %s", cilj)
             return cilj
         except Exception as e:  # backup ne sme da sruši rad
@@ -178,13 +189,56 @@ class Database:
                 raise
             return None
 
+    # --- Dodatni folder za backup (OneDrive, Google Drive, USB...) ---------
+    def dodatni_backup_folder(self) -> str:
+        """Izabrani folder van računara ('' = samo lokalno)."""
+        try:
+            return self.meta("backup_dodatni_folder", "") or ""
+        except sqlite3.Error:  # pre kreiranja tabela
+            return ""
+
+    def postavi_dodatni_backup_folder(self, folder: str) -> None:
+        self.postavi_meta("backup_dodatni_folder", folder or "")
+        self.postavi_meta("backup_dodatni_greska", "")
+
+    def _kopiraj_u_dodatni_folder(self, fajl: str) -> None:
+        """Kopija lokalnog backup-a u izabrani folder; greška se pamti, ne ruši rad."""
+        osnova = self.dodatni_backup_folder()
+        if not osnova:
+            return
+        from .backup_lokacije import folder_za_backup
+        try:
+            cilj_folder = folder_za_backup(osnova)
+            os.makedirs(cilj_folder, exist_ok=True)
+            shutil.copy2(fajl, os.path.join(cilj_folder, os.path.basename(fajl)))
+            _ocisti_stare_backupe(cilj_folder)
+            self.postavi_meta("backup_dodatni_poslednji",
+                              datetime.datetime.now().strftime("%d.%m.%Y. %H:%M"))
+            self.postavi_meta("backup_dodatni_greska", "")
+        except Exception as e:
+            logger.error("Kopija backup-a u %s nije uspela: %s", osnova, e)
+            try:
+                self.postavi_meta("backup_dodatni_greska", "%s" % e)
+            except sqlite3.Error:
+                pass
+
     def meta(self, kljuc: str, podrazumevano: Optional[str] = None) -> Optional[str]:
         red = self.conn.execute("SELECT vrednost FROM meta WHERE kljuc = ?", (kljuc,)).fetchone()
         return red[0] if red else podrazumevano
 
     def postavi_meta(self, kljuc: str, vrednost: str) -> None:
-        with self.transakcija() as c:
+        with self.transakcija(menja_podatke=False) as c:
             c.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (kljuc, vrednost))
+
+    def koriscene_opstine(self, najvise: int = 30) -> List[str]:
+        """Opštine iz unosa izabranog podnosioca, najčešće prve."""
+        if self.podnosilac_id is None:
+            return []
+        redovi = self.conn.execute(
+            "SELECT opstina FROM unosi WHERE podnosilac_id = ? AND opstina <> '' "
+            "GROUP BY opstina ORDER BY COUNT(*) DESC, opstina LIMIT ?",
+            (self.podnosilac_id, najvise)).fetchall()
+        return [r[0] for r in redovi]
 
     def zatvori(self) -> None:
         if self.conn:
@@ -541,12 +595,39 @@ class Database:
             uzorak = f.read(4096)
             f.seek(0)
             delim = ";" if uzorak.count(";") >= uzorak.count(",") else ","
-            reader = csv.DictReader(f, delimiter=delim)
-            nedostaju = [k for k in POLJA_UNOSA if k not in (reader.fieldnames or [])
-                         and k not in ("email_osobe", "broj_gazdinstva", "naziv_gazdinstva")]
-            if nedostaju:
-                raise GreskaUvoza(["CSV nema obavezne kolone: " + ", ".join(nedostaju)])
-            return [("Red %d" % (i + 2), dict(red)) for i, red in enumerate(reader)]
+            reader = csv.reader(f, delimiter=delim)
+            redovi = list(reader)
+        from .excel import KOLONE, NEOBAVEZNE, mapiraj_zaglavlje, normalizuj_red
+        if not redovi:
+            raise GreskaUvoza(["CSV fajl je prazan."])
+        mapa, nedostaju = mapiraj_zaglavlje(redovi[0])
+        if nedostaju:
+            nazivi = dict(KOLONE)
+            raise GreskaUvoza(["CSV nema obavezne kolone: "
+                               + ", ".join("%s (%s)" % (k, nazivi[k]) for k in nedostaju)])
+        rezultat = []
+        for i, red in enumerate(redovi[1:], start=2):
+            if not any(c.strip() for c in red):
+                continue
+            podaci = {k: (red[j] if j < len(red) else "") for j, k in mapa.items()}
+            for k in NEOBAVEZNE:
+                podaci.setdefault(k, "")
+            rezultat.append(("Red %d" % i, normalizuj_red(podaci)))
+        return rezultat
+
+    @staticmethod
+    def procitaj_tabelu(fajl_putanja: str) -> List[Tuple[str, Dict[str, Any]]]:
+        """Uvoz iz .xlsx, .xls ili .csv — prema nastavku imena fajla."""
+        ext = os.path.splitext(fajl_putanja)[1].lower()
+        if ext in (".xlsx", ".xlsm", ".xls"):
+            from .excel import GreskaTabele, procitaj_excel
+            try:
+                return procitaj_excel(fajl_putanja)
+            except GreskaTabele as e:
+                raise GreskaUvoza([str(e)])
+            except ImportError as e:
+                raise GreskaUvoza(["Za uvoz iz Excel-a nedostaje biblioteka: %s" % e])
+        return Database.procitaj_csv(fajl_putanja)
 
 
 # ---------------------------------------------------------------------------

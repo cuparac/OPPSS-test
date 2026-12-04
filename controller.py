@@ -20,6 +20,7 @@ from model import (Database, GreskaPrijave, GreskaUvoza, VRSTE_IDENTIFIKATORA,
                    generisi_xml, procitaj_xml_prijavu, pronadji_stare_baze, proveri_unos,
                    telefon_cifre, uvezi_staru_bazu)
 from model.putanje import folder_podataka, folder_programa
+from model.verzija import VERZIJA
 from view.dialogs import (ProzorFiltera, ProzorGresaka, ProzorPodnosioca,
                           ProzorPretrage, ProzorStatistike)
 
@@ -118,6 +119,79 @@ class Controller:
                 "Unesite podatke o podnosiocu — posle toga možete da dodajete unose.",
                 parent=self.view)
             self.otvori_podnosioca()
+        self._upozori_na_backup()
+        self.proveri_novu_verziju()
+
+    def proveri_novu_verziju(self, rucno: bool = False) -> None:
+        """Jednom dnevno (u pozadini) pita GitHub da li postoji novija verzija.
+
+        Bez interneta ili ako GitHub ne odgovori — ćuti. Šalje se samo
+        običan zahtev za javnu stranicu izdanja, nikakvi podaci iz programa.
+        """
+        import threading
+
+        danas = datetime.date.today().isoformat()
+        if not rucno:
+            if self.db.meta("provera_verzije_iskljucena", "") == "1":
+                return
+            if self.db.meta("provera_verzije", "") == danas:
+                return
+            try:
+                self.db.postavi_meta("provera_verzije", danas)
+            except Exception:  # noqa: BLE001
+                return
+        rezultat: Dict[str, Any] = {}
+
+        def posao() -> None:
+            from model.azuriranje import najnovija_verzija
+            rezultat["v"] = najnovija_verzija()
+            rezultat["gotovo"] = True
+
+        threading.Thread(target=posao, daemon=True).start()
+
+        def cekaj(pokusaj: int = 0) -> None:
+            if not rezultat.get("gotovo"):
+                if pokusaj < 40:
+                    self.view.after(250, cekaj, pokusaj + 1)
+                elif rucno:
+                    messagebox.showinfo("Nova verzija", "GitHub ne odgovara — pokušajte kasnije.",
+                                        parent=self.view)
+                return
+            self._javi_verziju(rezultat.get("v"), rucno)
+
+        self.view.after(250, cekaj)
+
+    def _javi_verziju(self, nadjena: Optional[Tuple[str, str]], rucno: bool) -> None:
+        from model.azuriranje import novija_od
+        if not nadjena:
+            if rucno:
+                messagebox.showinfo("Nova verzija",
+                                    "Provera nije uspela (nema interneta ili GitHub ne odgovara).",
+                                    parent=self.view)
+            return
+        oznaka, adresa = nadjena
+        if novija_od(oznaka, VERZIJA):
+            if messagebox.askyesno(
+                    "Nova verzija",
+                    "Dostupna je nova verzija programa: %s\n(vi imate %s)\n\n"
+                    "Otvoriti stranicu za preuzimanje?" % (oznaka, VERZIJA),
+                    parent=self.view):
+                webbrowser.open(adresa)
+        elif rucno:
+            messagebox.showinfo("Nova verzija", "Imate najnoviju verziju (%s)." % VERZIJA,
+                                parent=self.view)
+
+    def _upozori_na_backup(self) -> None:
+        """Ako kopija backup-a u OneDrive/Google Drive/folder nije uspela — reci to."""
+        folder = self.db.dodatni_backup_folder()
+        greska = self.db.meta("backup_dodatni_greska", "") if folder else ""
+        if greska:
+            messagebox.showwarning(
+                "Backup",
+                "Kopija backup-a u izabrani folder NIJE uspela:\n%s\n\n%s\n\n"
+                "Proverite da li je folder (OneDrive, Google Drive, USB) dostupan: "
+                "Datoteka → Gde se čuva backup." % (folder, greska),
+                parent=self.view)
 
     def prenesi_stare_baze_automatski(self) -> None:
         """Pronalazi stare ``baza_YYYY.db`` fajlove pored programa i nudi prenos."""
@@ -448,12 +522,12 @@ class Controller:
         import platform
         import sys
         messagebox.showinfo("O aplikaciji",
-                            "OPPS Generator v17\n\n"
+                            "OPPS Generator %s\n\n"
                             "Obaveštenje o prometu poljoprivrednih proizvoda\n"
                             "i sekundarnih sirovina — XML za ePorezi\n\n"
                             "Baza: %s\nŠema: opps.xsd (zvanična)\n\n"
                             "Python: %s\nPlatforma: %s"
-                            % (self.db.db_file, sys.version.split()[0], platform.system()),
+                            % (VERZIJA, self.db.db_file, sys.version.split()[0], platform.system()),
                             parent=self.view)
 
     # ------------------------------------------------------------------
@@ -473,6 +547,40 @@ class Controller:
             n = self.db.export_csv(fajl)
             messagebox.showinfo("Izvoz", "Izvezeno %d unosa u:\n%s" % (n, fajl), parent=self.view)
 
+    def export_xlsx(self) -> None:
+        if not self._ima_kontekst():
+            return
+        fajl = filedialog.asksaveasfilename(
+            parent=self.view, defaultextension=".xlsx", initialfile="OPPS_%s.xlsx" % self._osnova_imena(),
+            filetypes=[("Excel fajlovi", "*.xlsx"), ("Svi fajlovi", "*.*")])
+        if not fajl:
+            return
+        try:
+            from model.excel import izvezi_xlsx
+            n = izvezi_xlsx(self.db.ucitaj_ljude(), fajl)
+        except Exception as e:  # noqa: BLE001 — npr. fajl otvoren u Excel-u
+            logger.exception("Izvoz u Excel")
+            messagebox.showerror("Izvoz", "Izvoz nije uspeo:\n%s" % e, parent=self.view)
+            return
+        messagebox.showinfo("Izvoz", "Izvezeno %d unosa u:\n%s" % (n, fajl), parent=self.view)
+
+    def sablon_xlsx(self) -> None:
+        fajl = filedialog.asksaveasfilename(
+            parent=self.view, defaultextension=".xlsx", initialfile="OPPS_sablon_za_uvoz.xlsx",
+            filetypes=[("Excel fajlovi", "*.xlsx"), ("Svi fajlovi", "*.*")])
+        if not fajl:
+            return
+        try:
+            from model.excel import napravi_sablon_xlsx
+            napravi_sablon_xlsx(fajl)
+        except Exception as e:  # noqa: BLE001
+            logger.exception("Šablon")
+            messagebox.showerror("Šablon", "Šablon nije napravljen:\n%s" % e, parent=self.view)
+            return
+        messagebox.showinfo(
+            "Šablon", "Prazan šablon je sačuvan:\n%s\n\nPopunite list „Unosi“ i uvezite ga preko "
+            "Datoteka → Uvoz iz Excel-a ili CSV-a." % fajl, parent=self.view)
+
     def _posle_uvoza(self, rezultat: Dict[str, Any]) -> None:
         self.undo_stack.ocisti()
         self.view.osvezi_sve()
@@ -484,14 +592,18 @@ class Controller:
             messagebox.showinfo("Uvoz završen", poruka, parent=self.view)
 
     def import_csv(self) -> None:
+        """Uvoz iz Excel-a (.xlsx, .xls) ili CSV-a — korisnik bira fajl."""
         if not self._ima_kontekst():
             return
-        fajl = filedialog.askopenfilename(parent=self.view, title="Izaberite CSV fajl",
-                                          filetypes=[("CSV fajlovi", "*.csv"), ("Svi fajlovi", "*.*")])
+        fajl = filedialog.askopenfilename(
+            parent=self.view, title="Izaberite Excel ili CSV fajl",
+            filetypes=[("Excel ili CSV", ("*.xlsx", "*.xls", "*.csv")),
+                       ("Excel (.xlsx, .xls)", ("*.xlsx", "*.xls")),
+                       ("CSV fajlovi", "*.csv"), ("Svi fajlovi", "*.*")])
         if not fajl:
             return
         try:
-            self._posle_uvoza(self.db.uvezi_unose(self.db.procitaj_csv(fajl)))
+            self._posle_uvoza(self.db.uvezi_unose(self.db.procitaj_tabelu(fajl)))
         except GreskaUvoza as e:
             ProzorGresaka(self.view, "Uvoz nije izvršen",
                           "Ništa nije uvezeno. Ispravite greške u fajlu i pokušajte ponovo:", e.greske)

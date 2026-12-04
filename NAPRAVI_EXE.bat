@@ -45,7 +45,7 @@ set "VPY=.venv_exe\Scripts\python.exe"
 echo.
 echo === 3/5 Instaliram pakete ===
 "%VPY%" -m pip install --upgrade pip
-"%VPY%" -m pip install "lxml>=4.6" reportlab pyinstaller
+"%VPY%" -m pip install "lxml>=4.6" reportlab openpyxl xlrd pyinstaller
 if errorlevel 1 goto :greska
 "%VPY%" -m pip install --only-binary :all: matplotlib
 if errorlevel 1 (

@@ -85,7 +85,7 @@ Ako nešto ne uspe, prozor ostaje otvoren — napravite snimak ekrana poruke.
 U Command Prompt-u (cmd), u folderu v17:
 
     py -3 -m venv .venv_exe
-    .venv_exe\Scripts\python -m pip install lxml reportlab pyinstaller
+    .venv_exe\Scripts\python -m pip install lxml reportlab openpyxl xlrd pyinstaller
     .venv_exe\Scripts\python -m pip install matplotlib          (samo 64-bit)
     .venv_exe\Scripts\python -m unittest discover -s tests
     .venv_exe\Scripts\python -m PyInstaller --onefile --windowed --name "OPPS_Generator_v17" --add-data "opps.xsd;." opps_generator_gui.py

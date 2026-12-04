@@ -87,6 +87,16 @@ def pokreni(izlaz: str) -> int:
             raise AssertionError("tabela ima %d redova umesto 1" % broj)
         return "tabela: %d red" % broj
 
+    def excel() -> str:
+        from model.excel import izvezi_xlsx, procitaj_excel
+        import xlrd  # noqa: F401 — stari .xls
+        f = os.path.join(folder, "proba.xlsx")
+        izvezi_xlsx(stanje["db"].ucitaj_ljude(), f)
+        n = len(procitaj_excel(f))
+        if n != 1:
+            raise AssertionError("pročitano %d redova umesto 1" % n)
+        return "izvoz i uvoz .xlsx radi, xlrd spakovan"
+
     def grafikoni() -> str:
         try:
             import matplotlib  # noqa: F401
@@ -100,6 +110,7 @@ def pokreni(izlaz: str) -> int:
     if "db" in stanje:
         korak("XML prijava (lxml + šema)", xml)
         korak("PDF izveštaj (reportlab)", pdf)
+        korak("Excel (openpyxl, xlrd)", excel)
         korak("Prozor programa (tkinter)", prozor)
         stanje["db"].zatvori()
     korak("Grafikoni (matplotlib)", grafikoni)

@@ -36,6 +36,8 @@ def main() -> None:
     try:
         view.mainloop()
     finally:
+        if db.bilo_izmena:
+            db.backup("zatvaranje")   # i u OneDrive/Google Drive, ako je izabran
         db.zatvori()
 
 

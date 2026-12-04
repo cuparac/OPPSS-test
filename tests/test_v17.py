@@ -258,6 +258,94 @@ class TestUvozCsv(Osnova):
         self.assertEqual(self.db.uvezi_unose(self.db.procitaj_csv(p))["uvezeno"], 1)
 
 
+class TestExcel(Osnova):
+    def test_xlsx_nula_na_pocetku_datumi_i_reci(self):
+        import datetime as dt
+        from openpyxl import Workbook
+        from model.excel import KOLONE
+        wb = Workbook()
+        ws = wb.active
+        ws.append(["Spisak otkupa"])  # naslov iznad zaglavlja
+        ws.append([n for _, n in KOLONE])
+        # JMBG kao broj (Excel izgubio nulu), datum kao pravi datum, reči za vrste
+        ws.append(["poljoprivredni", "JMBG", 101990710008, "Petar", "Novi Sad", "Glavna 1", None,
+                   601234567, None, None, dt.datetime(2026, 5, 1), "02.05.2026", 15000.0])
+        ws.append([None] * 13)
+        p = os.path.join(self.tmp, "u.xlsx")
+        wb.save(p)
+        redovi = Database.procitaj_tabelu(p)
+        self.assertEqual(len(redovi), 1)
+        oznaka, r = redovi[0]
+        self.assertEqual(oznaka, "Red 3")
+        self.assertEqual(r["identifikator"], JMBG)
+        self.assertEqual(r["vrsta_prometa"], "1")
+        self.assertEqual(r["vrsta_identifikatora"], "1")
+        self.assertEqual(r["telefon"], "0601234567")
+        self.db.uvezi_unose(redovi)
+        u = self.db.ucitaj_ljude()[-1]
+        self.assertEqual((u["datum"], u["datum_do"], u["iznos_prometa"]),
+                         ("2026-05-01", "2026-05-02", 15000))
+
+    def test_izvoz_i_sablon_xlsx(self):
+        from model.excel import izvezi_xlsx, napravi_sablon_xlsx
+        self.db.dodaj_osobu(unos())
+        p = os.path.join(self.tmp, "e.xlsx")
+        self.assertEqual(izvezi_xlsx(self.db.ucitaj_ljude(), p), 1)
+        r = self.db.uvezi_unose(Database.procitaj_tabelu(p))
+        self.assertEqual((r["uvezeno"], r["preskoceno"]), (0, 1))
+        s = os.path.join(self.tmp, "s.xlsx")
+        napravi_sablon_xlsx(s)
+        self.assertEqual(Database.procitaj_tabelu(s), [])
+
+    def test_csv_sa_citljivim_zaglavljem(self):
+        from model.excel import KOLONE
+        p = os.path.join(self.tmp, "c.csv")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(";".join(n for _, n in KOLONE) + "\n")
+            f.write("1;PIB;104052135;Firma;Niš;Ulica 1;;0601234567;;;01.03.2026;02.03.2026;100\n")
+        oznaka, r = Database.procitaj_tabelu(p)[0]
+        self.assertEqual((r["vrsta_identifikatora"], r["identifikator"]), ("0", "104052135"))
+
+    def test_nedostaje_kolona(self):
+        p = os.path.join(self.tmp, "c.csv")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("ime_naziv;opstina\nA;B\n")
+        with self.assertRaises(GreskaUvoza):
+            Database.procitaj_tabelu(p)
+
+
+class TestOpstine(Osnova):
+    def test_pretraga_bez_kvacica(self):
+        from model.opstine import OPSTINE, pretrazi
+        self.assertGreater(len(OPSTINE), 190)
+        self.assertEqual(len(OPSTINE), len(set(OPSTINE)))
+        for o in ("Beograd", "Novi Sad", "Niš", "Zemun", "Šabac", "Kosovska Mitrovica"):
+            self.assertIn(o, OPSTINE)
+        self.assertEqual(pretrazi("sab")[0], "Šabac")
+        self.assertEqual(pretrazi("cacak")[0], "Čačak")
+
+    def test_koriscene_opstine_najcesce_prve(self):
+        self.db.dodaj_osobu(unos(opstina="Niš", identifikator="0101990710008"))
+        for d in ("2026-03-02", "2026-03-03"):
+            self.db.dodaj_osobu(unos(opstina="Ub", datum=d, datum_do=d))
+        self.assertEqual(self.db.koriscene_opstine(), ["Ub", "Niš"])
+
+
+class TestAzuriranje(unittest.TestCase):
+    def test_poredjenje_verzija(self):
+        from model.azuriranje import novija_od
+        self.assertTrue(novija_od("v17.4", "17.3"))
+        self.assertTrue(novija_od("v18.0", "17.10"))
+        self.assertFalse(novija_od("v17.3", "17.3"))
+        self.assertFalse(novija_od("v17.2", "17.3"))
+        self.assertFalse(novija_od("", "17.3"))
+
+    def test_bez_interneta_vraca_none(self):
+        import model.azuriranje as az
+        with mock.patch.object(az.urllib.request, "urlopen", side_effect=OSError("offline")):
+            self.assertIsNone(az.najnovija_verzija())
+
+
 class TestBackupIPrenos(Osnova):
     def test_cuva_se_vise_backupa(self):
         for _ in range(dbmod.BROJ_BACKUPA + 5):
@@ -333,7 +421,9 @@ class TestGui(unittest.TestCase):
         view.controller = c
         view.db = db
         greske = []
-        with mock.patch.object(ctrl.messagebox, "showinfo"), \
+        import model.azuriranje as az
+        with mock.patch.object(az, "najnovija_verzija", return_value=None), \
+                mock.patch.object(ctrl.messagebox, "showinfo"), \
                 mock.patch.object(ctrl.messagebox, "askyesno", return_value=False), \
                 mock.patch.object(mw.messagebox, "showerror", side_effect=lambda *a, **k: greske.append(a)), \
                 mock.patch.object(ctrl.messagebox, "showerror", side_effect=lambda *a, **k: greske.append(a)):
