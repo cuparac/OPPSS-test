@@ -400,6 +400,19 @@ class Database:
                       (red["podnosilac_id"], red["godina"]))
             self._upisi_unos(c, red, id=red["id"], podnosilac_id=red["podnosilac_id"], godina=red["godina"])
 
+    def vrati_unose(self, redovi: List[Dict[str, Any]]) -> None:
+        """Vraća više obrisanih unosa (sa istim id-jem) u JEDNOJ transakciji (undo)."""
+        with self.transakcija() as c:
+            for red in redovi:
+                c.execute("INSERT OR IGNORE INTO podnosilac_godina VALUES (?, ?)",
+                          (red["podnosilac_id"], red["godina"]))
+                self._upisi_unos(c, red, id=red["id"], podnosilac_id=red["podnosilac_id"],
+                                 godina=red["godina"])
+
+    def obrisi_unose(self, ids: List[int]) -> None:
+        with self.transakcija() as c:
+            c.executemany("DELETE FROM unosi WHERE id = ?", [(i,) for i in ids])
+
     def izmeni_osobu(self, id: int, podaci: Dict[str, Any]) -> None:
         r = normalizuj_unos(podaci)
         with self.transakcija() as c:

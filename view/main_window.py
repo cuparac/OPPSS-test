@@ -1108,6 +1108,12 @@ class MainWindow(tk.Tk):
                             text="↻ Podaci prepisani iz prethodnog unosa — unesite datum/iznos",
                             foreground="#0a6b0a")
                         self._proveri_razlike(entries, broj, parent=win)
+                        # Ostaje još samo datum i iznos — kursor odmah na Datum OD
+                        # (samo ako je korisnik i dalje u polju za JMBG, da ne
+                        # otme fokus ako je kliknuo negde drugde).
+                        if win.focus_get() is entries["identifikator"]:
+                            entries["datum_unos"].focus_set()
+                            entries["datum_unos"].select_range(0, "end")
                     else:
                         info_dupli.config(text="")
                 else:

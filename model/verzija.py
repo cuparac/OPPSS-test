@@ -4,7 +4,10 @@ GitHub build odbija da objavi Release ako se oznaka (npr. v17.3) ne slaže sa
 ovim brojem.
 """
 
-VERZIJA = "17.5"
+VERZIJA = "17.6"
+
+AUTOR = "Milan Janković"
+AUTORSKA_PRAVA = "© 2026 Milan Janković. Sva prava zadržana."
 
 # Odakle program proverava da li postoji novija verzija (javni Release-ovi).
 GITHUB_REPO = "cuparac/OPPSS-test"

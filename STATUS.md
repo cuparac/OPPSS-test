@@ -4,7 +4,7 @@ Dnevnik projekta: dokle se stiglo, šta je planirano i šta je odlučeno.
 Ažurira se uz svaku verziju.
 
 **Poslednje ažuriranje:** 04.12.2026.
-**Trenutna verzija:** 17.5 (`model/verzija.py`)
+**Trenutna verzija:** 17.6 (`model/verzija.py`)
 **GitHub:** https://github.com/cuparac/OPPSS-test (javni repo)
 **Glavna grana:** `main` (= v17). Grane `v16` i `v15` ostaju kao istorija.
 **Radni folder na Mac-u:** `~/Desktop/OPPSS/OPPSS-test` (git). Stari folder
@@ -63,6 +63,11 @@ Pravi podaci (baza, backup, log) se **nikad** ne šalju na GitHub (`.gitignore`)
   dok se kuca, „Dodaj kao novi“ prvo, uvoz sa pregledom i kvačicama (+ provera opština),
   Windows ARM64
 
+### 17.6 (04.12.2026)
+- autor i autorska prava (O aplikaciji, .exe svojstva, Mac Get Info, README, LICENSE)
+- Ctrl+Z vraća „Obriši sve“
+- posle prepisa po JMBG-u kursor na Datum OD
+
 ---
 
 ## Planirano / ideje
@@ -77,6 +82,8 @@ Pravi podaci (baza, backup, log) se **nikad** ne šalju na GitHub (`.gitignore`)
 ---
 
 ## Odluke
+
+- **Autor i vlasnik: Milan Janković, sva prava zadržana** (ranije je README navodio MIT licencu — zamenjeno 17.6).
 
 - **Repo ostaje javni**: provera nove verzije i skidanje iz Release-a rade bez prijave.
   Ako repo postane privatan, provera nove verzije prestaje da radi (ćuti).

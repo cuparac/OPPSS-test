@@ -15,7 +15,7 @@
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![XSD](https://img.shields.io/badge/XML-zvani%C4%8Dna%20opps.xsd-orange)
 ![Ćirilica](https://img.shields.io/badge/pismo-%C4%87irilica%20%7C%20latinica-8A2BE2)
-![Licenca](https://img.shields.io/badge/licenca-MIT-lightgrey)
+![Autorska prava](https://img.shields.io/badge/%C2%A9%202026-Milan%20Jankovi%C4%87-lightgrey)
 
 [**⬇️ Preuzmi**](#preuzimanje) · [**✨ Mogućnosti**](#mogucnosti) · [**🚀 Početak**](#prvi-koraci) · [**📥 Uvoz iz Excel-a**](#uvoz) · [**💾 Backup**](#backup) · [**❓ Pomoć**](#pomoc)
 
@@ -23,6 +23,9 @@
 
 > [!NOTE]
 > Program nije zvanični alat Poreske uprave. Za ispravnost unetih podataka odgovoran je korisnik.
+>
+> **Autor i vlasnik:** Milan Janković · © 2026, sva prava zadržana. Kod je javno vidljiv,
+> ali kopiranje, menjanje i distribucija nisu dozvoljeni bez pisane dozvole autora ([uslovi](LICENSE)).
 
 ---
 
@@ -175,13 +178,14 @@ flowchart LR
 | Novi unos | **+ Dodaj unos** (Ctrl+N); podrazumevano Sekundarne sirovine i JMBG |
 | Vrsta prometa / identifikator | strelice ↑/↓ menjaju izbor |
 | Opština | kucajte; ↓ i Enter biraju predlog, Esc zatvara listu |
+| JMBG koji već postoji | podaci se sami popune, a kursor pređe na **Datum OD** |
 | Isti JMBG i datum već postoje | **Dodaj kao novi** (Enter), Zameni ili Ne snimaj |
 | Izbor podnosioca / godine | padajuće liste na vrhu prozora |
 | Nova godina | dugme **+ Nova godina** |
 | Uklanjanje prazne godine | **Unos → Ukloni praznu godinu** |
 | Podnosioci (izmena, novi, brisanje) | **Podnosioci...** (Ctrl+P) |
 | Izmena unosa | dvoklik na red |
-| Poništi / ponovi | Ctrl+Z vraća poslednju radnju (dodavanje, brisanje, izmena, preslovljavanje), Ctrl+Y je ponovo izvršava (Mac: Cmd+Z / Cmd+Shift+Z) |
+| Poništi / ponovi | Ctrl+Z vraća poslednju radnju (dodavanje, brisanje, **brisanje svih unosa**, izmena, preslovljavanje), Ctrl+Y je ponovo izvršava (Mac: Cmd+Z / Cmd+Shift+Z). Pamti se dok je program otvoren i dok se ne promeni podnosilac ili godina. |
 | Pretraga | Ctrl+F, po opštini, imenu, JMBG-u, iznosu, datumu |
 | Statistika | **Alat → Statistika** |
 
@@ -449,6 +453,6 @@ Na Windows-u dvoklik na **`NAPRAVI_EXE.bat`**. Detalji su u [kreiranje_exe_uputs
 
 📖 [CHANGELOG](CHANGELOG.md) · 🗂️ [STATUS projekta](STATUS.md) · 📘 [Zvanično uputstvo Poreske uprave za ePorezi (PDF)](KorisnikouputstvoOPPSS.pdf)
 
-<sub>Licenca MIT · Autor: <a href="https://github.com/cuparac">cuparac</a> · Verzija 17.5</sub>
+<sub><b>Autor: Milan Janković</b> · © 2026 Milan Janković. Sva prava zadržana. (<a href="LICENSE">uslovi</a>) · Verzija 17.6</sub>
 
 </div>

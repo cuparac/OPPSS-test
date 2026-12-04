@@ -85,11 +85,15 @@ jobs:
       - name: Testovi
         run: python -m unittest discover -s tests -v
 
+      - name: Podaci o verziji i autoru za .exe (Properties → Details)
+        run: python alati/windows_verzija.py build/verzija_exe.txt
+
       - name: PyInstaller
         run: >
           python -m PyInstaller --noconfirm --clean --onefile --windowed
           --name "OPPS_Generator_v17_${{ matrix.naziv }}"
           --add-data "opps.xsd;."
+          --version-file build/verzija_exe.txt
           opps_generator_gui.py
 
       - name: Samoprovera gotovog exe (na Windows-u)
@@ -163,6 +167,19 @@ jobs:
           --name "OPPS Generator" --osx-bundle-identifier rs.opps.generator
           --add-data "$PWD/opps.xsd:."
           opps_generator_gui.py
+
+      - name: Verzija i autorska prava u aplikaciji (Finder → Get Info)
+        run: |
+          PLIST="dist/OPPS Generator.app/Contents/Info.plist"
+          V=$(sed -n 's/^VERZIJA = "\(.*\)"/\1/p' model/verzija.py)
+          PRAVA=$(sed -n 's/^AUTORSKA_PRAVA = "\(.*\)"/\1/p' model/verzija.py)
+          plutil -replace CFBundleShortVersionString -string "$V" "$PLIST"
+          plutil -replace CFBundleVersion -string "$V" "$PLIST"
+          plutil -replace NSHumanReadableCopyright -string "$PRAVA" "$PLIST"
+          # posle izmene Info.plist potpis mora ponovo (ad-hoc, kao i PyInstaller)
+          codesign --force --deep --sign - "dist/OPPS Generator.app"
+          codesign --verify --deep --strict "dist/OPPS Generator.app"
+          plutil -p "$PLIST" | grep -E "Version|Copyright"
 
       - name: Samoprovera gotove aplikacije
         env:

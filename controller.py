@@ -21,7 +21,7 @@ from model import (Database, GreskaPrijave, GreskaUvoza, VRSTE_IDENTIFIKATORA,
                    telefon_cifre, uvezi_staru_bazu)
 from model.pismo import kljuc_pretrage
 from model.putanje import folder_podataka, folder_programa
-from model.verzija import VERZIJA
+from model.verzija import AUTOR, AUTORSKA_PRAVA, VERZIJA
 from view.dialogs import (ProzorFiltera, ProzorGresaka, ProzorPodnosioca,
                           ProzorPregledaUvoza, ProzorPreslovljavanja, ProzorPretrage,
                           ProzorStatistike)
@@ -32,7 +32,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-_NAZIV_OPERACIJE = {"preslovi": "preslovljavanje"}
+_NAZIV_OPERACIJE = {"preslovi": "preslovljavanje", "obrisi_sve": "brisanje svih unosa",
+                    "dodaj": "dodavanje", "obrisi": "brisanje", "izmeni": "izmena",
+                    "zameni": "zamena"}
 
 
 class UndoStack:
@@ -63,6 +65,11 @@ class UndoStack:
             db.vrati_unos(p) if unazad else db.obrisi_osobu(p["id"])
         elif operacija == "izmeni":
             db.izmeni_osobu(p["stari"]["id"], p["stari"] if unazad else p["novi"])
+        elif operacija == "obrisi_sve":
+            if unazad:
+                db.vrati_unose(p)
+            else:
+                db.obrisi_unose([r["id"] for r in p])
         elif operacija == "preslovi":
             db.izmeni_vise([x["stari" if unazad else "novi"] for x in p])
         elif operacija == "zameni":
@@ -370,15 +377,17 @@ class Controller:
         if not messagebox.askyesno(
                 "BRISANJE SVIH UNOSA",
                 "Obrisati SVE unose podnosioca „%s“ za %s. godinu?\n\nBroj unosa: %d\n"
-                "Ukupan iznos: %s RSD\n\nPre brisanja se pravi backup baze."
+                "Ukupan iznos: %s RSD\n\nPre brisanja se pravi backup baze, a brisanje "
+                "može da se poništi sa Ctrl+Z (Unos → Poništi) dok je program otvoren."
                 % (p.get("naziv", ""), self.db.godina, len(ljudi),
                    format(sum(o["iznos_prometa"] for o in ljudi), ",").replace(",", ".")),
                 parent=self.view):
             return
         if messagebox.askyesno("POTVRDA", "Jeste li zaista sigurni?", parent=self.view):
             self.db.obrisi_sve()
-            self.undo_stack.ocisti()
+            self.undo_stack.push("obrisi_sve", ljudi)
             self.view.osvezi_sve()
+            self.view.status("Obrisano %d unosa — Ctrl+Z (Unos → Poništi) vraća sve" % len(ljudi))
 
     def podaci_iz_forme(self, entries: Dict[str, Any]) -> Dict[str, Any]:
         """Pretvara polja forme u rečnik unosa (datumi u ISO, ako su ispravni)."""
@@ -553,9 +562,11 @@ class Controller:
                             "OPPS Generator %s\n\n"
                             "Obaveštenje o prometu poljoprivrednih proizvoda\n"
                             "i sekundarnih sirovina — XML za ePorezi\n\n"
+                            "Autor: %s\n%s\n\n"
                             "Baza: %s\nŠema: opps.xsd (zvanična)\n\n"
                             "Python: %s\nPlatforma: %s"
-                            % (VERZIJA, self.db.db_file, sys.version.split()[0], platform.system()),
+                            % (VERZIJA, AUTOR, AUTORSKA_PRAVA, self.db.db_file,
+                               sys.version.split()[0], platform.system()),
                             parent=self.view)
 
     # ------------------------------------------------------------------

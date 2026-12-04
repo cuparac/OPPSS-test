@@ -4,6 +4,20 @@ Sve značajne izmene OPPSS Generatora su dokumentovane u ovom fajlu.
 
 ---
 
+## [17.6] — 2026-12-04
+
+### Novo
+- **Autor i autorska prava:** „O aplikaciji“ prikazuje *Autor: Milan Janković* i
+  *© 2026 Milan Janković. Sva prava zadržana.* Isto piše u svojstvima `.exe`
+  fajla (desni klik → Properties → Details), u Mac aplikaciji (Get Info) i u
+  README-u. Dodat fajl `LICENSE` (sva prava zadržana) umesto ranije navedene MIT licence.
+- **Brisanje svih unosa može da se poništi** (Ctrl+Z / Unos → Poništi) dok je
+  program otvoren. Backup pre brisanja ostaje kao i do sada.
+- **Kursor na Datum OD posle prepisa:** kad se ukuca JMBG koji već postoji i
+  podaci se sami popune, kursor prelazi na Datum OD (ostaju samo datumi i iznos).
+
+---
+
 ## [17.5] — 2026-12-04
 
 Izmene posle probe programa.

@@ -639,6 +639,38 @@ class TestForma(unittest.TestCase):
         self.assertEqual(polje.get(), "Kragujevac")
         win.destroy()
 
+    def test_obrisi_sve_moze_da_se_ponisti(self):
+        import controller as ctrl
+        for d in ("2026-03-01", "2026-03-02", "2026-03-03"):
+            self.db.dodaj_osobu(unos(datum=d, datum_do=d))
+        with mock.patch.object(ctrl.messagebox, "askyesno", return_value=True):
+            self.c.obrisi_sve()
+        self.assertEqual(self.db.broj_unosa(), 0)
+        self.c.undo()
+        self.assertEqual(self.db.broj_unosa(), 3)
+        self.c.redo()
+        self.assertEqual(self.db.broj_unosa(), 0)
+
+    def test_posle_prepisa_kursor_na_datum(self):
+        self.db.dodaj_osobu(unos())
+        win = self.view.forma_osobe()
+        e = self.view._poslednja_forma
+        e["identifikator"].focus_force()
+        self.view.update()
+        e["identifikator"].insert(0, JMBG)
+        e["identifikator"].event_generate("<KeyRelease>", keysym="8")
+        self.view.update()
+        self.assertEqual(e["ime_naziv"].get(), "Petar Petrović")
+        self.assertIs(win.focus_get(), e["datum_unos"])
+        win.destroy()
+
+    def test_o_aplikaciji_autor(self):
+        import controller as ctrl
+        with mock.patch.object(ctrl.messagebox, "showinfo") as si:
+            self.c.prikazi_about()
+        self.assertIn("Autor: Milan Janković", si.call_args[0][1])
+        self.assertIn("Sva prava zadržana", si.call_args[0][1])
+
     def test_duplikat_prvo_dodaj_kao_novi(self):
         from view.dialogs import ProzorDuplikata
         d = ProzorDuplikata(self.view, JMBG, "2026-03-01", unos(), blokiraj=False)
