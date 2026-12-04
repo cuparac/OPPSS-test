@@ -6,6 +6,14 @@ Sve značajne izmene OPPSS Generatora su dokumentovane u ovom fajlu.
 
 ## [17.3] — 2026-12-04
 
+### Dopuna (posle objave)
+- **Ćirilica:** spisak opština i na ćirilici (po azbuci). Pismo spiska prati
+  dosadašnje unose i pismo kojim se kuca.
+- **Pretraga bez obzira na pismo, kvačice i velika slova:** `sab` = `Šab` = `шаб`
+  (ranije SQLite `LIKE` nije razlikovao ni velika i mala ćirilična slova).
+- Uvoz iz Excel-a razume ćirilične nazive kolona i vrednosti (`Општина`, `ЈМБГ`, `пољопривредни`).
+- Novi README.
+
 ### Novo
 - **Uvoz iz Excel-a** (`.xlsx` preko openpyxl, stari `.xls` preko xlrd) i iz CSV-a
   istim menijem (Datoteka → Uvoz iz Excel-a ili CSV-a). Nazivi kolona mogu biti

@@ -18,6 +18,7 @@ import os
 import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
+from .pismo import u_latinicu
 from .validacije import DUZINA_IDENTIFIKATORA, VRSTE_IDENTIFIKATORA, VRSTE_PROMETA
 
 KOLONE: List[Tuple[str, str]] = [
@@ -58,7 +59,7 @@ NEOBAVEZNE = ("email_osobe", "broj_gazdinstva", "naziv_gazdinstva")
 
 
 def _bez_kvacica(t: str) -> str:
-    t = t.replace("đ", "dj").replace("Đ", "Dj")
+    t = u_latinicu(t).replace("đ", "dj").replace("Đ", "Dj")
     return "".join(c for c in unicodedata.normalize("NFKD", t) if not unicodedata.combining(c))
 
 
@@ -114,7 +115,7 @@ def normalizuj_red(red: Dict[str, Any], brojcane: Optional[set] = None) -> Dict[
             r["vrsta_prometa"] = "1"
         elif vp.startswith("sek") or "sirovin" in vp:
             r["vrsta_prometa"] = "2"
-    vi = r.get("vrsta_identifikatora", "").upper()
+    vi = u_latinicu(r.get("vrsta_identifikatora", "")).upper()
     if vi and vi not in VRSTE_IDENTIFIKATORA:
         obrnuto = {v.upper(): k for k, v in VRSTE_IDENTIFIKATORA.items()}
         if vi in obrnuto:

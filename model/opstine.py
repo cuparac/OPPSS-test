@@ -4,13 +4,16 @@ Izvor: Zakon o teritorijalnoj organizaciji Republike Srbije (preko Vikipedije,
 „Municipalities and cities of Serbia“): 117 opština, 28 gradova, grad Beograd,
 gradske opštine i opštine na Kosovu i Metohiji prema zakonu Srbije.
 
+Nazivi su ovde na latinici; ćirilični se prave preslovljavanjem (OPSTINE_CIR).
 Spisak je samo pomoć pri kucanju: u polje „Opština“ može da se upiše i
 nešto čega nema na spisku.
 """
 
 from __future__ import annotations
 
-from typing import List
+from typing import List, Optional
+
+from .pismo import je_cirilica, kljuc_pretrage, u_cirilicu, u_latinicu
 
 OPSTINE = (
     "Ada", "Aleksandrovac", "Aleksinac", "Alibunar", "Apatin", "Aranđelovac", "Arilje",
@@ -44,18 +47,41 @@ OPSTINE = (
     "Žitište", "Žitorađa",
 )
 
-_LAT = str.maketrans("čćšžđČĆŠŽĐ", "ccszdCCSZD")
+_AZBUKA = "абвгдђежзијклљмнњопрстћуфхцчџш"
 
 
-def _bez_kvacica(t: str) -> str:
-    return t.translate(_LAT).lower()
+def _po_azbuci(naziv: str) -> List[int]:
+    return [_AZBUKA.index(c) if c in _AZBUKA else 100 + ord(c) for c in naziv.lower()]
 
 
-def pretrazi(tekst: str) -> List[str]:
-    """Opštine koje počinju (pa one koje sadrže) uneti tekst; bez obzira na kvačice."""
-    t = _bez_kvacica(tekst.strip())
+OPSTINE_CIR = tuple(sorted((u_cirilicu(o) for o in OPSTINE), key=_po_azbuci))
+
+
+def spisak(cirilica: bool = False) -> List[str]:
+    return list(OPSTINE_CIR if cirilica else OPSTINE)
+
+
+def pretrazi(tekst: str, cirilica: Optional[bool] = None) -> List[str]:
+    """Opštine koje počinju (pa one koje sadrže) uneti tekst.
+
+    Ne zavisi od kvačica ni od pisma: "sab", "šab" i "шаб" nalaze Šabac.
+    Rezultat je na ćirilici ako se kuca ćirilicom (ili ako je cirilica=True).
+    """
+    if cirilica is None:
+        cirilica = je_cirilica(tekst)
+    nazivi = OPSTINE_CIR if cirilica else OPSTINE
+    t = kljuc_pretrage(tekst)
     if not t:
-        return list(OPSTINE)
-    pocinju = [o for o in OPSTINE if _bez_kvacica(o).startswith(t)]
-    sadrze = [o for o in OPSTINE if t in _bez_kvacica(o) and o not in pocinju]
-    return pocinju + sadrze
+        return list(nazivi)
+    tacno = u_latinicu(tekst.strip()).casefold()
+
+    def rang(naziv: str) -> int:
+        k = kljuc_pretrage(naziv)
+        if u_latinicu(naziv).casefold().startswith(tacno):
+            return 0          # počinje tačno onako kako je kucano (sa kvačicama)
+        if k.startswith(t):
+            return 1          # počinje, bez obzira na kvačice
+        return 2 if t in k else 3
+
+    rangovi = [(rang(n), i, n) for i, n in enumerate(nazivi)]
+    return [n for r, _, n in sorted(rangovi) if r < 3]

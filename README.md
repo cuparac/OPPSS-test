@@ -1,318 +1,377 @@
-# OPPS Generator v17
+<div align="center">
 
-Program za unos podataka i pravljenje XML prijave **OPPS** (Obaveštenje o prometu
-poljoprivrednih proizvoda i sekundarnih sirovina) za portal **ePorezi** Poreske
-uprave Republike Srbije.
+# 🌾 OPPS Generator
 
-> Program nije zvanični alat Poreske uprave. Korisnik je odgovoran za ispravnost
-> unetih podataka.
+**Brz unos i ispravna XML prijava OPPS za portal ePorezi**
 
----
+*Obaveštenje o prometu poljoprivrednih proizvoda i sekundarnih sirovina, Poreska uprava Republike Srbije*
 
-## Sadržaj
+[![Verzija](https://img.shields.io/github/v/release/cuparac/OPPSS-test?label=verzija&color=2ea44f&style=for-the-badge)](https://github.com/cuparac/OPPSS-test/releases/latest)
+[![Testovi](https://img.shields.io/github/actions/workflow/status/cuparac/OPPSS-test/napravi-exe.yml?branch=main&label=testovi&style=for-the-badge)](https://github.com/cuparac/OPPSS-test/actions)
+[![Preuzimanja](https://img.shields.io/github/downloads/cuparac/OPPSS-test/total?label=preuzimanja&color=blue&style=for-the-badge)](https://github.com/cuparac/OPPSS-test/releases)
 
-- [Šta je novo u v17](#šta-je-novo-u-v17)
-- [Instalacija](#instalacija)
-- [Prvo pokretanje](#prvo-pokretanje)
-- [Svakodnevni rad](#svakodnevni-rad)
-- [Pravila za polja](#pravila-za-polja)
-- [Pravljenje XML prijave](#pravljenje-xml-prijave)
-- [Uvoz i izvoz](#uvoz-i-izvoz)
-- [Gde su podaci i backup](#gde-su-podaci-i-backup)
-- [Prečice](#prečice)
-- [Za programere](#za-programere)
-- [Rešavanje problema](#rešavanje-problema)
+![Windows](https://img.shields.io/badge/Windows-64%20%7C%2032%20bit-0078D6?logo=windows&logoColor=white)
+![macOS](https://img.shields.io/badge/macOS-M%20%C4%8Dip%20%7C%20Intel-000000?logo=apple&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
+![XSD](https://img.shields.io/badge/XML-zvani%C4%8Dna%20opps.xsd-orange)
+![Ćirilica](https://img.shields.io/badge/pismo-%C4%87irilica%20%7C%20latinica-8A2BE2)
+![Licenca](https://img.shields.io/badge/licenca-MIT-lightgrey)
 
----
+[**⬇️ Preuzmi**](#preuzimanje) · [**✨ Mogućnosti**](#mogucnosti) · [**🚀 Početak**](#prvi-koraci) · [**📥 Uvoz iz Excel-a**](#uvoz) · [**💾 Backup**](#backup) · [**❓ Pomoć**](#pomoc)
 
-## Šta je novo u v17
+</div>
 
-**17.3**
-- **Uvoz iz Excel-a** (`.xlsx` i stari `.xls`) pored CSV-a, **izvoz u Excel** i
-  **prazan Excel šablon** za popunjavanje. Nula na početku JMBG-a se ne gubi.
-- **Backup i u OneDrive / Google Drive / iCloud / Dropbox / USB**, po izboru
-  (Datoteka → Gde se čuva backup). Podrazumevano je i dalje samo lokalno.
-- **Spisak svih opština u Srbiji** u formi: kucaš „sab“ i strelicom nadole biraš
-  Šabac. Na vrhu su opštine koje već koristiš. Može da se upiše i nešto van spiska.
-- **Obaveštenje o novoj verziji** (jednom dnevno, tiho bez interneta) i
-  Pomoć → Proveri da li postoji nova verzija.
-- Statistika ima klizač (ne izlazi van prozora).
-- Mac: podaci su sada u `~/Library/Application Support/OPPS Generator`
-  (podaci iz 17.2 se sami prenose).
-
-**17.0–17.2**
-- **XML po zvaničnoj šemi.** Prethodne verzije pravile su XML po netačnoj šemi
-  koju portal ne bi prihvatio. Sada se XML pravi tačno po zvaničnoj šemi
-  `opps.xsd` i proverava se protiv nje pre snimanja.
-- **Svaki podnosilac ima svoje godine.** Na vrhu prozora biraš podnosioca, a zatim
-  jednu od njegovih godina.
-- **Jedna baza** (`podaci/opps.db`) u folderu programa. Podaci više ne „nestaju“
-  kada se program pokrene iz prečice.
-- **Greške se prijavljuju jasno**, npr. „Unos br. 37 (Petar Petrović): datum OD
-  nije ispravan“.
-- **Čuva se 30 backup-ova** umesto jednog.
-- Ispravljeni undo/redo, uvoz CSV/XML i provera datuma.
-
-Detaljan spisak izmena je u [CHANGELOG.md](CHANGELOG.md).
+> [!NOTE]
+> Program nije zvanični alat Poreske uprave. Za ispravnost unetih podataka odgovoran je korisnik.
 
 ---
 
-## Instalacija
+<a id="preuzimanje"></a>
 
-Potreban je **Python 3.10 ili noviji** sa python.org (novije verzije
-`reportlab` paketa ne rade na starijem Pythonu).
+## ⬇️ Preuzimanje
 
-> **macOS:** ugrađeni Python (`/usr/bin/python3`) ima zastareli Tk 8.5 i
-> prikazuje **prazan crn prozor**. Instaliraj Python sa python.org, koji
-> sadrži Tk 8.6.
+Instalacija nije potrebna i Python ne treba. Preuzmite fajl za svoj računar:
+
+| Računar | Fajl | |
+|:--|:--|:--:|
+| 🪟 **Windows 10/11, 64-bit** *(preporučeno)* | `OPPS_Generator_v17_64bit.exe` | [**Preuzmi**](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_64bit.exe) |
+| 🪟 Windows, 32-bit *(bez taba Grafikoni)* | `OPPS_Generator_v17_32bit.exe` | [Preuzmi](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_32bit.exe) |
+| 🍎 **Mac sa Apple M čipom** (M1–M5) | `OPPS_Generator_v17_Mac_arm64.zip` | [**Preuzmi**](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_Mac_arm64.zip) |
+| 🍎 Mac sa Intel procesorom (macOS 10.15+) | `OPPS_Generator_v17_Mac_Intel.zip` | [Preuzmi](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_Mac_Intel.zip) |
+
+<details>
+<summary><b>Windows: prvo pokretanje</b></summary>
+
+1. `.exe` stavite u svoj folder, npr. `Dokumenti\OPPS\`, **ne** u `Program Files`.
+2. Dvoklik. Ako se pojavi „Windows protected your PC“: **More info → Run anyway**.
+   Program nije potpisan plaćenim sertifikatom, a fajl je proveren pre objavljivanja.
+3. Pored `.exe` nastaje folder `podaci` (baza, backup, log).
+
+</details>
+
+<details>
+<summary><b>Mac: prvo pokretanje</b></summary>
+
+1. Koji Mac imam? Apple meni → **About This Mac**. „Chip: Apple M…“ znači M čip, a „Processor: Intel…“ znači Intel.
+2. Dvoklik na zip, pa prevucite **OPPS Generator** u **Applications**.
+3. Prvi put macOS kaže da ne može da proveri aplikaciju:
+   **System Settings → Privacy & Security → Open Anyway**.
+4. Podaci su u `~/Library/Application Support/OPPS Generator`
+   (u programu: **Alat → Otvori folder sa podacima**).
+
+</details>
+
+Program jednom dnevno proveri da li postoji nova verzija i javi vam. Ništa ne šalje, a bez interneta ćuti.
+
+---
+
+<a id="mogucnosti"></a>
+
+## ✨ Mogućnosti
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### ✅ Prijava koju portal prihvata
+XML se pravi po **zvaničnoj šemi `opps.xsd`** i proverava pre snimanja.
+Ako bilo šta nije u redu, XML se ne pravi, a dobijate spisak grešaka:
+*„Unos br. 37 (Petar Petrović): datum OD nije ispravan“*.
+
+</td>
+<td width="50%" valign="top">
+
+### 👥 Više podnosilaca, više godina
+Svaki podnosilac ima svoje godine. Tabela, statistika i XML se uvek odnose
+na izabranog podnosioca i godinu. Program pamti poslednji izbor.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 📥 Uvoz iz Excel-a i CSV-a
+`.xlsx`, `.xls` i `.csv`, uz prazan Excel šablon. Nula na početku JMBG-a se
+ne gubi. Uvoz je „sve ili ništa“, a duplikati se preskaču.
+
+</td>
+<td valign="top">
+
+### 🔤 Ćirilica i latinica
+Unosi mogu biti na bilo kom pismu. Pretraga nalazi **Шабац**
+i kad kucate `sab`. Spisak opština prati pismo kojim pišete.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### 🗺️ Sve opštine Srbije
+201 naziv: opštine, gradovi, gradske opštine i Kosovo i Metohija.
+Kucate `kra` i birate Kragujevac ili Kraljevo. Na vrhu su opštine koje
+najčešće koristite.
+
+</td>
+<td valign="top">
+
+### 💾 Backup bez brige
+Čuva se 30 automatskih kopija. Po želji idu i u **OneDrive, Google Drive,
+iCloud, Dropbox** ili na USB.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### ⚡ Brz unos
+Ponovni unos istog JMBG-a sam popunjava ime, opštinu, adresu i telefon.
+Enter prelazi na sledeće polje, a datum može da se kuca kao `01052026`.
+
+</td>
+<td valign="top">
+
+### 📊 Izveštaji
+Statistika po opštini i vrsti prometa, grafikoni, HTML i PDF izveštaj
+za štampu (ćirilica radi i u PDF-u).
+
+</td>
+</tr>
+</table>
+
+---
+
+<a id="prvi-koraci"></a>
+
+## 🚀 Prvi koraci
+
+```mermaid
+flowchart LR
+    A[👤 Podnosilac<br/>jednom] --> B[📝 Unosi<br/>ručno ili iz Excel-a]
+    B --> C{✔️ Provera<br/>svih polja}
+    C -- greška --> D[📋 Spisak grešaka<br/>dvoklik i ispravka]
+    D --> C
+    C -- sve u redu --> E[📄 XML prijava<br/>po opps.xsd]
+    E --> F[🌐 Upload na ePorezi]
+```
+
+1. **Podnosilac:** pri prvom pokretanju otvara se prozor **Podnosioci**. Unesite podatke i kliknite **Sačuvaj**.
+2. **Unosi:** **+ Dodaj unos** (Ctrl+N), ili **Datoteka → Uvoz iz Excel-a ili CSV-a**.
+3. **Prijava:** **NAPRAVI XML PRIJAVU** (Ctrl+G). Fajl se snima u `prijave/OPPS_prijava_<podnosilac>_<godina>.xml`.
+4. Fajl se uploaduje na portal **ePorezi**.
+
+> [!TIP]
+> Imate baze iz starih verzija (`baza_2025.db`…)? Program ih pri prvom pokretanju sam nudi za prenos,
+> ili ih prenesite preko **Alat → Prenesi staru bazu**. Stari fajlovi se ne menjaju.
+
+<details>
+<summary><b>📋 Svakodnevni rad: sve radnje</b></summary>
+
+| Radnja | Kako |
+|:--|:--|
+| Izbor podnosioca / godine | padajuće liste na vrhu prozora |
+| Nova godina | dugme **+ Nova godina** |
+| Uklanjanje prazne godine | **Unos → Ukloni praznu godinu** |
+| Podnosioci (izmena, novi, brisanje) | **Podnosioci...** (Ctrl+P) |
+| Izmena unosa | dvoklik na red |
+| Poništi / ponovi | Ctrl+Z / Ctrl+Y (Mac: Cmd+Z / Cmd+Shift+Z) |
+| Pretraga | Ctrl+F, po opštini, imenu, JMBG-u, iznosu, datumu |
+| Statistika | **Alat → Statistika** |
+
+**R.br** u tabeli je isti broj koji ide u XML kao `RedniBroj`, pa se greška
+koju javi portal lako pronađe.
+
+</details>
+
+---
+
+## 📏 Pravila za polja
+
+Pravila prate zvaničnu šemu i ono što portal prihvata pri ručnom unosu.
+
+| Polje | Obavezno | Pravilo |
+|:--|:--:|:--|
+| Vrsta prometa | ✅ | 1 = poljoprivredni proizvodi/usluge, 2 = sekundarne sirovine |
+| JMBG / PIB / EBS | ✅ | JMBG 13 cifara (proverava se kontrolna cifra), PIB 9, EBS 9 |
+| Ime / naziv, opština, adresa | ✅ | do 255 znakova, ćirilica ili latinica |
+| E-pošta | — | ako je uneta, mora biti ispravna |
+| Telefon | ✅ | 6–15 cifara; razmaci, `+`, `-`, `/` se uklanjaju |
+| Broj i naziv gazdinstva | — | samo ako se unosi gazdinstvo |
+| Datum OD / DO | ✅ | u izabranoj godini, DO nije pre OD; `01.05.2026`, `01/05/2026` ili `01052026` |
+| Iznos prometa | ✅ | pozitivan ceo broj (RSD) |
+
+**Podnosilac:** sva polja su obavezna, **uključujući e-poštu** (`EPostaPodnosioca` je obavezan u XML-u).
+
+> [!IMPORTANT]
+> Prijava se pravi za celu godinu (`PoreskiPeriod` = godina). Ispravka već predate
+> prijave (`IspravkaObavestenja`) za sada nije podržana.
+
+---
+
+<a id="uvoz"></a>
+
+## 📥 Uvoz i izvoz
+
+| Meni **Datoteka** | Šta radi |
+|:--|:--|
+| **Uvoz iz Excel-a ili CSV-a...** | `.xlsx`, `.xls`, `.csv` u izabranog podnosioca i godinu |
+| **Izvoz u Excel (.xlsx)...** | sve unose, u obliku koji može ponovo da se uveze |
+| **Izvoz CSV...** | isto, kao CSV (`;`, UTF-8) |
+| **Prazan Excel šablon za uvoz...** | šablon sa listom „Uputstvo“ i primerom |
+| **Uvezi XML prijavu...** | unose iz već napravljene XML prijave |
+
+**Najlakše:** napravite prazan šablon, popunite list „Unosi“ i uvezite ga.
+
+- Svaki red se proverava kao ručni unos. **Ako ijedan red ima grešku, ne uvozi se ništa**, a dobijate spisak grešaka po redovima.
+- Unosi koji već postoje se preskaču, pa ponovni uvoz ne pravi duplikate.
+- Pre uvoza se pravi backup.
+
+<details>
+<summary><b>Šta program razume u tabeli</b></summary>
+
+- **Nazivi kolona** (prvi red; iznad sme da stoji naslov): čitljivi („JMBG / PIB / EBS“,
+  „Opština“, „Datum OD“), ćirilični („Општина“, „Датум од“) ili tehnički (`identifikator`, `opstina`).
+- **Vrsta identifikatora:** `JMBG` / `PIB` / `EBS` (i `ЈМБГ`…) ili 1 / 0 / 5.
+- **Vrsta prometa:** 1 / 2 ili reči („poljoprivredni“, „sekundarne sirovine“).
+- **JMBG i telefon kao broj:** Excel briše nulu na početku, a program je vraća prema dužini JMBG-a ili PIB-a.
+- **Datumi:** prave datumske ćelije, `01.03.2026`, `01/03/2026`, `2026-03-01`.
+- **Iznos:** `15000`, `15.000` ili `15 000`, bez decimala.
+- **CSV iz srpskog Excel-a** (windows-1250) se čita ispravno.
+
+Primer CSV-a:
+
+```csv
+vrsta_prometa;vrsta_identifikatora;identifikator;ime_naziv;opstina;adresa;email_osobe;telefon;broj_gazdinstva;naziv_gazdinstva;datum;datum_do;iznos_prometa
+1;1;0101990710008;Петар Петровић;Нови Сад;Главна 1;;0601234567;;;01.03.2026;05.03.2026;15000
+```
+
+</details>
+
+---
+
+## 🔤 Ćirilica i latinica
+
+| | Podržano |
+|:--|:--|
+| Unos (ime, opština, adresa, gazdinstvo) | ✅ oba pisma, i mešano |
+| XML prijava | ✅ UTF-8, prolazi `opps.xsd` |
+| PDF i HTML izveštaj | ✅ ćirilični font se nalazi sam |
+| Pretraga | ✅ ne zavisi od pisma, kvačica i velikih slova: `sab` = `Šab` = `шаб` |
+| Spisak opština | ✅ na ćirilici (po azbuci) ili latinici, prema pismu kojim kucate i dosadašnjim unosima |
+| Uvoz iz Excel-a | ✅ ćirilični nazivi kolona i vrednosti |
+| E-pošta | samo latinica (pravilo e-pošte) |
+
+> [!NOTE]
+> Program ne preslovljava vaše unose: šta upišete, to ide u XML. Statistika „po opštini“
+> zato prikazuje *Шабац* i *Šabac* kao dve stavke ako su pisane različito.
+
+---
+
+<a id="backup"></a>
+
+## 💾 Podaci i backup
+
+| Gde | Šta |
+|:--|:--|
+| `podaci/opps.db` | baza: svi podnosioci, godine i unosi |
+| `podaci/backup/` | poslednjih 30 automatskih backup-ova |
+| `podaci/opps_generator.log` | dnevnik rada i grešaka |
+| `prijave/` | predloženi folder za XML prijave |
+
+Folder `podaci` je pored `.exe` (Windows), odnosno u `~/Library/Application Support/OPPS Generator` (Mac).
+Otvara se preko **Alat → Otvori folder sa podacima**.
+
+**Backup se pravi sam:** pri pokretanju, pri zatvaranju (ako je bilo izmena), pre uvoza,
+pre brisanja i pre prenosa starih baza.
+
+### ☁️ Backup u OneDrive / Google Drive
+
+**Datoteka → Gde se čuva backup** nudi pronađene foldere **OneDrive, Google Drive, iCloud Drive
+i Dropbox**, ili bilo koji drugi folder (USB, mrežni disk). Tada se svaki backup pravi lokalno
+**i** kopira u `<folder>/OPPS Generator backup/`.
+
+Program se ne prijavljuje na te servise. Kopira u njihov folder, a njihova aplikacija šalje
+fajl na internet. Ako kopiranje ne uspe (npr. USB nije ubačen), program to javi pri sledećem pokretanju.
+
+<details>
+<summary><b>Kako se vraća backup</b></summary>
+
+1. Zatvorite program.
+2. Izaberite fajl iz `podaci/backup/` (ili iz cloud foldera) i preimenujte ga u `opps.db`.
+3. Zamenite njime `podaci/opps.db` i pokrenite program.
+
+</details>
+
+> [!WARNING]
+> Program je za **jednog korisnika na jednom računaru**. Bazu ne držite na deljenom
+> mrežnom disku i ne otvarajte program dva puta istovremeno.
+
+---
+
+## ⌨️ Prečice
+
+| Prečica | Radnja | Prečica | Radnja |
+|:--|:--|:--|:--|
+| `Ctrl+N` | novi unos | `Ctrl+F` | pretraga |
+| `Ctrl+D` | obriši unos | `Ctrl+Z` / `Ctrl+Y` | poništi / ponovi |
+| `Ctrl+G` | napravi XML prijavu | `Enter` (u formi) | sledeće polje |
+| `Ctrl+P` | podnosioci | `F1` | o aplikaciji |
+
+Na Mac-u radi i `Cmd` umesto `Ctrl` za poništi/ponovi.
+
+---
+
+<a id="pomoc"></a>
+
+## ❓ Rešavanje problema
+
+| Problem | Rešenje |
+|:--|:--|
+| „Nije pronađena zvanična šema opps.xsd“ | stavite `opps.xsd` pored programa |
+| Ne vidim stare podatke | **Alat → Prenesi staru bazu** i izaberite `baza_GGGG.db` |
+| Ne vidim unose | proverite podnosioca i godinu, i da li je uključen filter (narandžasta poruka gore desno) |
+| XML nije napravljen | pročitajte spisak grešaka, ispravite unose (dvoklik) i probajte ponovo |
+| Uvoz iz Excel-a: „nedostaje kolona“ | prvi red mora imati nazive kolona; krenite od praznog šablona |
+| Backup u OneDrive ne uspeva | proverite da li je njihova aplikacija pokrenuta; ponovo izaberite folder |
+| Mac: prazan crn prozor (iz izvornog koda) | koristite Python sa python.org, ne sistemski |
+| Neočekivana greška | detalji su u `podaci/opps_generator.log` |
+
+---
+
+<details>
+<summary><h2>🛠️ Za programere</h2></summary>
+
+### Pokretanje iz izvornog koda
+
+Potreban je **Python 3.10+** sa [python.org](https://www.python.org/downloads/). Na Mac-u sistemski
+Python ima stari Tk 8.5, koji prikazuje prazan prozor.
 
 ```bash
 pip install -r requirements.txt
 python opps_generator_gui.py
 ```
 
-### Mac aplikacija
-
-Sa GitHub-a, **Releases**:
-- `OPPS_Generator_v17_Mac_arm64.zip` — Mac sa Apple M čipom (M1–M5)
-- `OPPS_Generator_v17_Mac_Intel.zip` — Mac sa Intel procesorom (macOS 10.15+)
-
-(Apple meni → About This Mac: „Chip: Apple M…“ ili „Processor: Intel…“.) Raspakuj i
-prevuci **OPPS Generator** u Applications. Python nije potreban. Podaci su u
-skrivenom folderu `~/Library/Application Support/OPPS Generator` (u programu:
-**Alat → Otvori folder sa podacima**). Aplikacija ne piše u samu sebe: to bi
-pokvarilo potpis i podaci bi nestali pri zameni novom verzijom. Prvo pokretanje:
-System Settings → Privacy & Security → „Open Anyway“ (aplikacija nije
-potpisana Apple sertifikatom).
-
-### Windows (.exe)
-
-**Najlakše:** gotov `.exe` se skida direktno sa GitHub-a, strana repozitorijuma
-→ **Releases** (desno) → poslednja verzija → `OPPS_Generator_v17_64bit.exe`
-(ili `_32bit.exe`). Instalacija nije potrebna.
-
-Sam pravljenje `.exe`:
-Na Windows računaru: dvoklik na **`NAPRAVI_EXE.bat`** u folderu v17 (potreban
-je Python 3.13 samo na tom računaru). Nastaje jedan `.exe` koji radi bez
-Pythona. **64-bitni** `.exe` je preporučen; **32-bitni** radi i na 32-bitnom
-Windows-u, ali bez taba „Grafikoni“. Detalji:
-[kreiranje_exe_uputstvo.txt](kreiranje_exe_uputstvo.txt).
-
-`KorisnikouputstvoOPPSS.pdf` je zvanično uputstvo Poreske uprave za unos OPPS
-prijave na portalu ePorezi (tamo se predaje XML koji pravi ovaj program).
-
-Fajl **`opps.xsd` mora biti pored programa** ili spakovan u `.exe`. Bez njega
-program neće napraviti XML. To je namerno, da se ne bi napravio fajl koji
-portal odbije.
-
----
-
-## Prvo pokretanje
-
-1. **Prenos podataka iz stare verzije.** Ako pored programa postoje fajlovi
-   `baza_2025.db`, `baza_2026.db`…, program nudi da ih prenese u novu bazu:
-   - unosi idu podnosiocu koji je bio *aktivan* u tom fajlu
-   - isti podnosilac iz više godina spaja se u jednog (po PIB/JMBG)
-   - stari fajlovi se ne menjaju, a isti fajl se ne prenosi dva puta
-
-   Stare baze iz drugog foldera prenose se preko **Alat → Prenesi staru bazu**.
-2. **Podnosilac.** Ako baza nema nijednog podnosioca, otvara se prozor
-   **Podnosioci**. Unesi podatke i klikni **Sačuvaj**. Novi podnosilac
-   automatski dobija tekuću godinu.
-
----
-
-## Svakodnevni rad
-
-| Radnja | Kako |
-|---|---|
-| Izbor podnosioca | padajuća lista **Podnosilac** na vrhu |
-| Izbor godine | padajuća lista **Godina** (samo godine izabranog podnosioca) |
-| Nova godina | dugme **+ Nova godina** |
-| Uklanjanje prazne godine | **Unos → Ukloni praznu godinu** (godina sa unosima ne može da se ukloni) |
-| Podaci o podnosiocu, novi podnosilac, brisanje | dugme **Podnosioci...** (Ctrl+P) |
-| Novi unos | **+ Dodaj unos** (Ctrl+N) |
-| Izmena unosa | dvoklik na red u tabeli |
-| Poništi / ponovi | **Unos → Poništi / Ponovi**, Ctrl+Z / Ctrl+Y (na Mac-u i Cmd+Z / Cmd+Shift+Z) |
-
-Tabela, statistika, izveštaji i XML uvek se odnose **samo na izabranog
-podnosioca i izabranu godinu**. Program pamti poslednji izbor.
-
-**Ponovni unos iste osobe:** kada se ukuca ceo JMBG koji već postoji kod tog
-podnosioca (u bilo kojoj godini), ime, opština, adresa i telefon se popunjavaju
-sami. Datumi i iznos se unose za novi period.
-
-**R.br** u tabeli je redni broj unosa. Isti broj se upisuje kao `RedniBroj`
-u XML, pa se greške iz XML provere lako pronalaze.
-
----
-
-## Pravila za polja
-
-Pravila prate zvaničnu šemu i ono što portal prihvata pri ručnom unosu.
-
-**Unos (izvršilac prometa)**
-
-| Polje | Obavezno | Pravilo |
-|---|---|---|
-| Vrsta prometa | da | 1 = poljoprivredni proizvodi/usluge, 2 = sekundarne sirovine |
-| JMBG / PIB / EBS | da | JMBG 13 cifara (provera kontrolne cifre), PIB 9 cifara, EBS 9 cifara |
-| Ime i prezime / naziv, opština, adresa | da | najviše 255 znakova |
-| E-pošta | **ne** | ako je uneta, mora biti ispravna (bez naših slova i razmaka) |
-| Telefon | da | 6–15 cifara; razmaci, `+`, `-`, `/` se uklanjaju |
-| Broj i naziv gazdinstva | **ne** | popunjava se samo ako se unosi gazdinstvo |
-| Datum OD / DO | da | stvaran datum u izabranoj godini; DO ne može biti pre OD. Može se kucati samo ciframa (`01052025`), sa `/` ili sa tačkama |
-| Iznos prometa | da | pozitivan ceo broj (RSD) |
-
-JMBG ili PIB koji ne prolazi proveru kontrolne cifre daje **upozorenje**.
-Unos se tada može sačuvati samo uz potvrdu.
-
-**Podnosilac:** sva polja su obavezna, **uključujući e-poštu**. U XML
-prijavi polje `EPostaPodnosioca` je obavezno. Ako podaci podnosioca nisu
-potpuni, glavni prozor to prikazuje crvenim slovima.
-
----
-
-## Pravljenje XML prijave
-
-**NAPRAVI XML PRIJAVU** (Ctrl+G ili Datoteka → Napravi XML prijavu):
-
-1. Program proverava podnosioca i sve unose. Ako postoji bilo kakva greška,
-   XML se **ne pravi**. Otvara se spisak svih grešaka, a svaka navodi redni
-   broj, ime i polje.
-2. XML se proverava protiv `opps.xsd`.
-3. Program pita gde da se snimi fajl. Predloženi folder je `prijave/` pored
-   programa, a ime je `OPPS_prijava_<podnosilac>_<godina>.xml`.
-
-Napravljeni fajl se uploaduje na ePorezi.
-
-> Pretpostavka: prijava se predaje za celu godinu (`PoreskiPeriod` = godina).
-> Ispravka već predate prijave (`IspravkaObavestenja`) za sada nije podržana.
-
----
-
-## Uvoz i izvoz
-
-**Datoteka → Uvoz iz Excel-a ili CSV-a** (`.xlsx`, `.xls`, `.csv`) i
-**Uvezi XML prijavu** uvoze unose u *izabranog podnosioca i godinu*:
-
-- svaki red se proverava istim pravilima kao ručni unos
-- ako ijedan red ima grešku, **ne uvozi se ništa**, a prikazuje se spisak
-  grešaka po redovima
-- unosi koji već postoje se preskaču, pa ponovni uvoz istog fajla ne pravi
-  duplikate
-- pre uvoza se pravi backup
-
-**Excel:** najlakše je da napraviš **Datoteka → Prazan Excel šablon za uvoz**,
-popuniš list „Unosi“ i uvezeš ga. Kolone JMBG i telefon su u šablonu tekstualne,
-pa Excel ne briše nulu na početku (a i kad je obriše, program je vraća prema
-dužini JMBG/PIB-a). Prvi red su nazivi kolona; mogu biti čitljivi („JMBG / PIB /
-EBS“, „Opština“, „Datum OD“…) ili tehnički (`identifikator`, `opstina`…). Iznad
-naziva kolona sme da postoji naslov. Vrsta identifikatora može da se piše kao
-`JMBG`, `PIB`, `EBS` ili 1/0/5. **Izvoz u Excel** pravi fajl istog oblika.
-
-**CSV format** (separator `;`, UTF-8; ovakav fajl pravi i **Izvoz CSV**):
-
-```
-vrsta_prometa;vrsta_identifikatora;identifikator;ime_naziv;opstina;adresa;email_osobe;telefon;broj_gazdinstva;naziv_gazdinstva;datum;datum_do;iznos_prometa
-1;1;0101990710008;Petar Petrović;Novi Sad;Glavna 1;;0601234567;;;01.03.2026;05.03.2026;15000
-```
-
-`vrsta_identifikatora`: 1 = JMBG, 0 = PIB, 5 = EBS. Datumi mogu biti u
-obliku `01.03.2026`, `01/03/2026` ili `2026-03-01`. Kolone `email_osobe`,
-`broj_gazdinstva` i `naziv_gazdinstva` mogu da se izostave.
-
-> Ako CSV otvaraš u Excel-u, Excel briše vodeće nule iz JMBG-a (npr.
-> `0101990…` postaje `101990…`). Kolonu `identifikator` formatiraj kao
-> **Tekst** pre snimanja.
->
-> CSV snimljen iz Excel-a se čita i u UTF-8 i u windows-1250 kodiranju
-> (srpski Excel na Windows-u). Iznos može biti i `1.000` ili `1 000`, ali bez decimala.
-
-Izveštaji za štampu: **Datoteka → Izveštaj (HTML)** i **PDF izveštaj**.
-
----
-
-## Gde su podaci i backup
-
-Sve je u folderu `podaci/` pored programa (otvara se preko **Alat → Otvori
-folder sa podacima**):
-
-| Putanja | Šta je |
-|---|---|
-| `podaci/opps.db` | baza (svi podnosioci, godine i unosi) |
-| `podaci/backup/` | automatski backup-ovi, poslednjih 30 |
-| `podaci/opps_generator.log` | dnevnik rada i grešaka |
-| `prijave/` | predloženi folder za XML prijave |
-
-Automatski backup se pravi:
-- pri svakom pokretanju
-- pre uvoza
-- pre brisanja svih unosa ili podnosioca
-- pre prenosa starih baza
-
-Backup se pravi i pri zatvaranju programa, ako je bilo izmena.
-
-**Backup van računara:** **Datoteka → Gde se čuva backup** nudi pronađene
-foldere OneDrive, Google Drive, iCloud Drive i Dropbox, ili bilo koji drugi
-folder (USB, mrežni disk). Svaki backup se tada pravi lokalno **i** kopira u
-`<izabrani folder>/OPPS Generator backup/` (i tamo poslednjih 30). Program ne
-razgovara sa OneDrive-om/Google-om: kopira u njihov folder, a njihova
-aplikacija šalje na internet. Ako kopiranje ne uspe (npr. USB nije ubačen),
-program to kaže pri sledećem pokretanju.
-
-Ručni backup u izabrani folder (npr. na USB): **Datoteka → Backup u izabrani folder**.
-
-**Vraćanje backup-a:** zatvori program, zameni `podaci/opps.db` željenim
-fajlom iz `podaci/backup/` (preimenuj ga u `opps.db`) i ponovo pokreni program.
-
-> Program je namenjen za **jednog korisnika na jednom računaru**. Bazu ne drži
-> na deljenom mrežnom disku i ne otvaraj program dva puta istovremeno.
-
----
-
-## Prečice
-
-| Prečica | Radnja |
-|---|---|
-| Ctrl+N | novi unos |
-| Ctrl+D | obriši unos |
-| Ctrl+G | napravi XML prijavu |
-| Ctrl+P | podnosioci |
-| Ctrl+F | pretraga |
-| Ctrl+Z / Ctrl+Y | poništi / ponovi |
-| Enter (u formi) | sledeće polje; snimanje je na dugmetu **Sačuvaj** |
-| Dvoklik | izmena unosa |
-| Desni klik | kontekstni meni |
-
----
-
-## Za programere
-
 ### Struktura
 
 ```
 OPPSS-test/
-├── opps_generator_gui.py   # ulazna tačka
-├── controller.py           # poslovna logika (Controller, UndoStack)
-├── opps.xsd                # zvanična šema Poreske uprave
-├── NAPRAVI_EXE.bat         # pravljenje .exe na Windows-u (dvoklik)
-├── samotest.py             # samoprovera spakovanog .exe (--samotest)
+├── opps_generator_gui.py     # ulazna tačka (--samotest za proveru spakovanog programa)
+├── controller.py             # poslovna logika (Controller, UndoStack)
+├── opps.xsd                  # zvanična šema Poreske uprave
 ├── model/
-│   ├── putanje.py          # folder programa, podaci, backup, log, xsd
-│   ├── verzija.py          # broj verzije (mora da odgovara tagu na GitHub-u)
-│   ├── excel.py            # uvoz/izvoz .xlsx/.xls, šablon, čitljivi nazivi kolona
-│   ├── opstine.py          # spisak opština i gradova Srbije
-│   ├── backup_lokacije.py  # pronalaženje OneDrive/Google Drive/iCloud/Dropbox foldera
-│   ├── azuriranje.py       # provera nove verzije (GitHub Releases)
-│   ├── database.py         # SQLite: podnosilac, podnosilac_godina, unosi, meta; uvoz; prenos starih baza
-│   ├── validacije.py       # pravila polja (proveri_unos, proveri_podnosioca), JMBG/PIB, datumi
-│   └── xml_generator.py    # XML po opps.xsd, čitanje XML prijave, HTML/PDF izveštaj
-├── view/
-│   ├── main_window.py      # glavni prozor, forma za unos
-│   ├── dialogs.py          # podnosioci, greške, filteri, pretraga, statistika, duplikat
-│   └── widgets.py          # polje za datum, kalendar
-└── tests/test_v17.py       # testovi
+│   ├── verzija.py            # broj verzije (mora da odgovara tagu)
+│   ├── database.py           # SQLite, uvoz, backup, prenos starih baza
+│   ├── validacije.py         # pravila polja, JMBG/PIB, datumi
+│   ├── xml_generator.py      # XML po opps.xsd, HTML/PDF izveštaj
+│   ├── excel.py              # uvoz/izvoz .xlsx/.xls, šablon
+│   ├── pismo.py              # ćirilica ↔ latinica, ključ pretrage
+│   ├── opstine.py            # opštine i gradovi Srbije
+│   ├── backup_lokacije.py    # OneDrive / Google Drive / iCloud / Dropbox
+│   ├── azuriranje.py         # provera nove verzije
+│   └── putanje.py            # gde su podaci, backup, log, šema
+├── view/                     # glavni prozor, dijalozi, kalendar
+├── tests/test_v17.py         # testovi
+├── NAPRAVI_EXE.bat           # .exe na Windows-u jednim dvoklikom
+└── STATUS.md                 # dnevnik projekta: urađeno i planirano
 ```
 
 ### Testovi
@@ -321,53 +380,38 @@ OPPSS-test/
 python -m unittest discover -s tests -v
 ```
 
-Testovi rade u privremenom folderu (promenljiva `OPPS_PODACI`), pa prave
-podatke ne diraju. Pokrivaju sledeće:
-- XML generisan za razne unose prolazi zvaničnu `opps.xsd`
-- greške navode unos i polje
-- podnosioci i godine su odvojeni
-- undo/redo
-- uvoz CSV/XML (sve ili ništa, bez duplikata)
-- prenos starih baza
-- backup
-- unos kroz pravi prozor
+Testovi rade u privremenom folderu (`OPPS_PODACI`) i ne diraju prave podatke.
 
-### Nova verzija programa (Release)
+### Objavljivanje nove verzije
 
-1. U `model/verzija.py` povećaj `VERZIJA` (npr. `"17.4"`), dopuni CHANGELOG i STATUS.md.
-2. `git commit`, pa `git tag v17.4` i `git push origin main v17.4`.
-3. GitHub (Actions) proveri da tag odgovara `VERZIJA`, pokrene testove, napravi
-   Windows `.exe` (64/32) i Mac aplikacije (M/Intel), proveri svaku i objavi Release.
+```bash
+# 1. model/verzija.py → VERZIJA = "17.4"; dopuniti CHANGELOG.md i STATUS.md
+git commit -am "v17.4: ..."
+git tag v17.4
+git push origin main v17.4
+```
 
-Običan push na `main` pokreće samo testove (jedan kratak posao), bez build-a.
+GitHub Actions proveri da tag odgovara `VERZIJA`, pokrene testove, napravi Windows `.exe`
+(64/32) i Mac aplikacije (M/Intel), pokrene samoproveru svake i objavi **Release**.
+Običan push na `main` pokreće samo testove.
 
 ### Nova verzija šeme
 
-Ako Poreska uprava objavi novu `opps.xsd`, stavi je pored programa (ima prednost
-nad spakovanom) i pokreni testove. Ako se promene nazivi ili redosled polja,
-menja se lista `POLJA_PROMETA` u `model/xml_generator.py`.
+Novu `opps.xsd` stavite pored programa (ima prednost nad spakovanom) i pokrenite testove.
+Ako se promene nazivi ili redosled polja, menja se `POLJA_PROMETA` u `model/xml_generator.py`.
 
-### CLI verzija
+### Pravljenje `.exe` ručno
 
-CLI (`opps_generator_cli.py` iz v16) nije prebačen u v17. Imao je svoju zastarelu
-kopiju cele logike. Ako bude potreban, treba ga napisati nad istim `model/`
-paketom.
+Na Windows-u dvoklik na **`NAPRAVI_EXE.bat`**. Detalji su u [kreiranje_exe_uputstvo.txt](kreiranje_exe_uputstvo.txt).
 
----
-
-## Rešavanje problema
-
-| Problem | Rešenje |
-|---|---|
-| „Nije pronađena zvanična šema opps.xsd“ | stavi `opps.xsd` pored programa |
-| „ModuleNotFoundError: No module named 'lxml'“ | `pip install -r requirements.txt` |
-| Ne vidim stare podatke | **Alat → Prenesi staru bazu** i izaberi `baza_GGGG.db` |
-| Ne vidim unose | proveri izabranog podnosioca i godinu; proveri da li je uključen filter (narandžasta poruka gore desno) |
-| XML nije napravljen | pročitaj spisak grešaka, ispravi unose (dvoklik) i probaj ponovo |
-| Neočekivana greška | detalji su u `podaci/opps_generator.log` |
-| Uvoz iz Excel-a: „nedostaje kolona“ | prvi red mora imati nazive kolona; najlakše je krenuti od praznog šablona |
-| Backup u OneDrive/Google Drive ne uspeva | proveri da li je njihova aplikacija pokrenuta i folder postoji; ponovo izaberi u Datoteka → Gde se čuva backup |
+</details>
 
 ---
 
-**Licenca:** MIT · **Autor:** cuparac · **Verzija:** 17.3
+<div align="center">
+
+📖 [CHANGELOG](CHANGELOG.md) · 🗂️ [STATUS projekta](STATUS.md) · 📘 [Zvanično uputstvo Poreske uprave za ePorezi (PDF)](KorisnikouputstvoOPPSS.pdf)
+
+<sub>Licenca MIT · Autor: <a href="https://github.com/cuparac">cuparac</a> · Verzija 17.3</sub>
+
+</div>

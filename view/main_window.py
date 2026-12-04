@@ -916,15 +916,24 @@ class MainWindow(tk.Tk):
     # ------------------------------------------------------------------
     def _polje_opstine(self, roditelj: Any) -> ttk.Combobox:
         """Opština: kuca se slobodno, a spisak (strelica nadole) se sužava na
-        opštine koje odgovaraju unetom tekstu. Na vrhu su one već korišćene."""
-        from model.opstine import OPSTINE, pretrazi
-        koriscene = []
+        opštine koje odgovaraju unetom tekstu. Radi u oba pisma: ako se kuca
+        ćirilicom, spisak je na ćirilici. Na vrhu su već korišćene opštine."""
+        from model.opstine import pretrazi, spisak
+        from model.pismo import je_cirilica, kljuc_pretrage
+        koriscene: list = []
         if getattr(self, "db", None) is not None:
             try:
                 koriscene = self.db.koriscene_opstine()
             except Exception:  # noqa: BLE001
                 koriscene = []
-        sve = koriscene + [o for o in OPSTINE if o not in koriscene]
+        # Pismo praznog spiska = pismo kojim su pisani dosadašnji unosi
+        cirilica = je_cirilica(" ".join(koriscene))
+
+        def spoji(svoje: list, ponuda: list) -> list:
+            vec = {kljuc_pretrage(o) for o in svoje}
+            return svoje + [o for o in ponuda if kljuc_pretrage(o) not in vec]
+
+        sve = spoji(koriscene, spisak(cirilica))
         cb = ttk.Combobox(roditelj, values=sve, width=38)
 
         def filtriraj(dogadjaj: Any) -> None:
@@ -934,10 +943,9 @@ class MainWindow(tk.Tk):
             if not tekst.strip():
                 cb["values"] = sve
                 return
-            nadjene = pretrazi(tekst)
-            t = tekst.strip().lower()
-            svoje = [o for o in koriscene if t in o.lower() and o not in nadjene]
-            cb["values"] = svoje + nadjene
+            t = kljuc_pretrage(tekst)
+            svoje = [o for o in koriscene if t in kljuc_pretrage(o)]
+            cb["values"] = spoji(svoje, pretrazi(tekst))
 
         cb.bind("<KeyRelease>", filtriraj)
         return cb

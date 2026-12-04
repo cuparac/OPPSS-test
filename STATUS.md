@@ -49,6 +49,8 @@ Pravi podaci (baza, backup, log) se **nikad** ne šalju na GitHub (`.gitignore`)
 - klizač u Statistici
 - Mac podaci u Application Support (automatski prenos iz Documents)
 - CI: push na main = samo testovi, tag = build + Release; tag mora = VERZIJA
+- ćirilica: opštine na ćirilici, pretraga bez obzira na pismo, ćirilična Excel zaglavlja (posle objave 17.3, ulazi u 17.4)
+- novi moderan README
 
 ---
 

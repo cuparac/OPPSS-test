@@ -25,6 +25,7 @@ from contextlib import contextmanager
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from .putanje import folder_backupa, putanja_baze
+from .pismo import kljuc_pretrage
 from .validacije import datum_u_iso, iznos_u_broj, proveri_unos, telefon_cifre
 
 logger = logging.getLogger(__name__)
@@ -89,6 +90,8 @@ class Database:
         self.conn = sqlite3.connect(self._db_file, isolation_level=None)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
+        # Pretraga bez obzira na pismo, kvačice i velika slova (Šabac = Шабац = sabac)
+        self.conn.create_function("kljuc_pretrage", 1, kljuc_pretrage, deterministic=True)
         self.podnosilac_id: Optional[int] = None
         self.godina: Optional[str] = None
         # Da li je u ovom radu bilo izmena podataka (za backup pri zatvaranju).
@@ -481,7 +484,10 @@ class Database:
         vrednost = (vrednost or "").strip()
         tekstualni = {"opstina": "opstina", "ime": "ime_naziv", "identifikator": "identifikator"}
         if kriterijum in tekstualni:
-            return self.pretraga("%s LIKE ?" % tekstualni[kriterijum], ["%" + vrednost + "%"])
+            if kriterijum == "identifikator":
+                return self.pretraga("identifikator LIKE ?", ["%" + vrednost + "%"])
+            return self.pretraga("instr(kljuc_pretrage(%s), ?) > 0" % tekstualni[kriterijum],
+                                 [kljuc_pretrage(vrednost)])
         if kriterijum in ("iznos_od", "iznos_do"):
             try:
                 broj = int(vrednost)

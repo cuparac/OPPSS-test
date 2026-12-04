@@ -331,6 +331,44 @@ class TestOpstine(Osnova):
         self.assertEqual(self.db.koriscene_opstine(), ["Ub", "Niš"])
 
 
+class TestCirilica(Osnova):
+    def test_preslovljavanje(self):
+        from model.pismo import kljuc_pretrage, u_cirilicu, u_latinicu
+        self.assertEqual(u_cirilicu("Vranjska Banja"), "Врањска Бања")
+        self.assertEqual(u_cirilicu("Džep Ljig Njegoš"), "Џеп Љиг Његош")
+        self.assertEqual(u_latinicu("Ђорђе Чучковић"), "Đorđe Čučković")
+        self.assertEqual(kljuc_pretrage("ШАБАЦ"), kljuc_pretrage("šabac"))
+
+    def test_opstine_na_cirilici(self):
+        from model.opstine import OPSTINE_CIR, pretrazi
+        self.assertIn("Нови Сад", OPSTINE_CIR)
+        self.assertEqual(OPSTINE_CIR[0], "Ада")
+        self.assertEqual(pretrazi("шаб"), ["Шабац"])
+        self.assertEqual(pretrazi("sab"), ["Šabac"])
+        self.assertEqual(pretrazi("чач")[0], "Чачак")
+
+    def test_pretraga_u_oba_pisma(self):
+        self.db.dodaj_osobu(unos(opstina="Шабац", ime_naziv="Петар Петровић"))
+        for upit in ("шаб", "ШАБ", "Šab", "sab"):
+            self.assertEqual(len(self.db.pretrazi_po("opstina", upit)), 1, upit)
+        self.assertEqual(len(self.db.pretrazi_po("ime", "petrov")), 1)
+
+    def test_excel_cirilicna_zaglavlja(self):
+        from openpyxl import Workbook
+        wb = Workbook()
+        ws = wb.active
+        ws.append(["Врста промета", "Врста идентификатора", "ЈМБГ / ПИБ / ЕБС",
+                   "Име и презиме / назив", "Општина", "Адреса", "Телефон", "Датум од",
+                   "Датум до", "Износ промета"])
+        ws.append(["пољопривредни", "ЈМБГ", JMBG, "Петар", "Ниш", "Улица 1", "0601234567",
+                   "01.03.2026", "02.03.2026", 100])
+        p = os.path.join(self.tmp, "c.xlsx")
+        wb.save(p)
+        _, r = Database.procitaj_tabelu(p)[0]
+        self.assertEqual((r["vrsta_prometa"], r["vrsta_identifikatora"], r["opstina"]),
+                         ("1", "1", "Ниш"))
+
+
 class TestAzuriranje(unittest.TestCase):
     def test_poredjenje_verzija(self):
         from model.azuriranje import novija_od
