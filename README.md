@@ -10,7 +10,7 @@
 [![Testovi](https://img.shields.io/github/actions/workflow/status/cuparac/OPPSS-test/napravi-exe.yml?branch=main&label=testovi&style=for-the-badge)](https://github.com/cuparac/OPPSS-test/actions)
 [![Preuzimanja](https://img.shields.io/github/downloads/cuparac/OPPSS-test/total?label=preuzimanja&color=blue&style=for-the-badge)](https://github.com/cuparac/OPPSS-test/releases)
 
-![Windows](https://img.shields.io/badge/Windows-64%20%7C%2032%20bit-0078D6?logo=windows&logoColor=white)
+![Windows](https://img.shields.io/badge/Windows-64%20%7C%2032%20%7C%20ARM-0078D6?logo=windows&logoColor=white)
 ![macOS](https://img.shields.io/badge/macOS-M%20%C4%8Dip%20%7C%20Intel-000000?logo=apple&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![XSD](https://img.shields.io/badge/XML-zvani%C4%8Dna%20opps.xsd-orange)
@@ -36,6 +36,7 @@ Instalacija nije potrebna i Python ne treba. Preuzmite fajl za svoj računar:
 |:--|:--|:--:|
 | 🪟 **Windows 10/11, 64-bit** *(preporučeno)* | `OPPS_Generator_v17_64bit.exe` | [**Preuzmi**](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_64bit.exe) |
 | 🪟 Windows, 32-bit *(bez taba Grafikoni)* | `OPPS_Generator_v17_32bit.exe` | [Preuzmi](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_32bit.exe) |
+| 🪟 Windows 11 na **ARM** procesoru (Snapdragon, Surface Pro X) | `OPPS_Generator_v17_ARM64.exe` | [Preuzmi](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_ARM64.exe) |
 | 🍎 **Mac sa Apple M čipom** (M1–M5) | `OPPS_Generator_v17_Mac_arm64.zip` | [**Preuzmi**](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_Mac_arm64.zip) |
 | 🍎 Mac sa Intel procesorom (macOS 10.15+) | `OPPS_Generator_v17_Mac_Intel.zip` | [Preuzmi](https://github.com/cuparac/OPPSS-test/releases/latest/download/OPPS_Generator_v17_Mac_Intel.zip) |
 
@@ -91,8 +92,9 @@ na izabranog podnosioca i godinu. Program pamti poslednji izbor.
 <td valign="top">
 
 ### 📥 Uvoz iz Excel-a i CSV-a
-`.xlsx`, `.xls` i `.csv`, uz prazan Excel šablon. Nula na početku JMBG-a se
-ne gubi. Uvoz je „sve ili ništa“, a duplikati se preskaču.
+`.xlsx`, `.xls` i `.csv`, uz prazan Excel šablon. Pre uvoza vidite **sve redove
+sa kvačicama**: greške su crvene, duplikati nisu označeni, a pogrešno napisane
+opštine se same ispravljaju po predlogu.
 
 </td>
 <td valign="top">
@@ -126,7 +128,8 @@ iCloud, Dropbox** ili na USB.
 
 ### ⚡ Brz unos
 Ponovni unos istog JMBG-a sam popunjava ime, opštinu, adresu i telefon.
-Enter prelazi na sledeće polje, a datum može da se kuca kao `01052026`.
+Opština se predlaže dok kucate. Enter prelazi na sledeće polje, a datum
+može da se kuca kao `01052026`.
 
 </td>
 <td valign="top">
@@ -169,12 +172,16 @@ flowchart LR
 
 | Radnja | Kako |
 |:--|:--|
+| Novi unos | **+ Dodaj unos** (Ctrl+N); podrazumevano Sekundarne sirovine i JMBG |
+| Vrsta prometa / identifikator | strelice ↑/↓ menjaju izbor |
+| Opština | kucajte; ↓ i Enter biraju predlog, Esc zatvara listu |
+| Isti JMBG i datum već postoje | **Dodaj kao novi** (Enter), Zameni ili Ne snimaj |
 | Izbor podnosioca / godine | padajuće liste na vrhu prozora |
 | Nova godina | dugme **+ Nova godina** |
 | Uklanjanje prazne godine | **Unos → Ukloni praznu godinu** |
 | Podnosioci (izmena, novi, brisanje) | **Podnosioci...** (Ctrl+P) |
 | Izmena unosa | dvoklik na red |
-| Poništi / ponovi | Ctrl+Z / Ctrl+Y (Mac: Cmd+Z / Cmd+Shift+Z) |
+| Poništi / ponovi | Ctrl+Z vraća poslednju radnju (dodavanje, brisanje, izmena, preslovljavanje), Ctrl+Y je ponovo izvršava (Mac: Cmd+Z / Cmd+Shift+Z) |
 | Pretraga | Ctrl+F, po opštini, imenu, JMBG-u, iznosu, datumu |
 | Statistika | **Alat → Statistika** |
 
@@ -222,9 +229,19 @@ Pravila prate zvaničnu šemu i ono što portal prihvata pri ručnom unosu.
 
 **Najlakše:** napravite prazan šablon, popunite list „Unosi“ i uvezite ga.
 
-- Svaki red se proverava kao ručni unos. **Ako ijedan red ima grešku, ne uvozi se ništa**, a dobijate spisak grešaka po redovima.
-- Unosi koji već postoje se preskaču, pa ponovni uvoz ne pravi duplikate.
-- Pre uvoza se pravi backup.
+Pre uvoza se otvara **pregled** sa svim redovima iz fajla i kvačicom pored svakog:
+
+| Red | Izgled | Kvačica |
+|:--|:--|:--:|
+| ispravan | običan | ☑ označen |
+| sa greškom (npr. nemoguć datum) | 🟥 crven, razlog u koloni „Napomena“ | ✖ ne može da se uveze |
+| već postoji u bazi ili se ponavlja u fajlu | ⬜ siv | ☐ nije označen |
+| opština nije na spisku ili je drugačije napisana | 🟨 žut, uz predlog („Sabac“ → „Šabac“?) | ☑ označen |
+
+- Klik na red (ili razmaknica) uključuje i isključuje kvačicu; tu su i **Označi sve / Poništi sve**.
+- **Ispravi opštine po predlogu** zamenjuje pogrešno napisane opštine jednim klikom.
+- **Uvezi označene (N)** pravi backup i uvozi samo označene redove.
+- Redove sa greškom ispravite u fajlu i uvezite ga ponovo. Već uvezeni redovi se tada sami preskaču.
 
 <details>
 <summary><b>Šta program razume u tabeli</b></summary>
@@ -351,6 +368,7 @@ Na Mac-u radi i `Cmd` umesto `Ctrl` za poništi/ponovi.
 | XML nije napravljen | pročitajte spisak grešaka, ispravite unose (dvoklik) i probajte ponovo |
 | Uvoz iz Excel-a: „nedostaje kolona“ | prvi red mora imati nazive kolona; krenite od praznog šablona |
 | Backup u OneDrive ne uspeva | proverite da li je njihova aplikacija pokrenuta; ponovo izaberite folder |
+| „Provera nije uspela“ (nova verzija) | poruka navodi razlog; „Da“ otvara stranicu sa verzijama u pregledaču |
 | Mac: prazan crn prozor (iz izvornog koda) | koristite Python sa python.org, ne sistemski |
 | Neočekivana greška | detalji su u `podaci/opps_generator.log` |
 
@@ -431,6 +449,6 @@ Na Windows-u dvoklik na **`NAPRAVI_EXE.bat`**. Detalji su u [kreiranje_exe_uputs
 
 📖 [CHANGELOG](CHANGELOG.md) · 🗂️ [STATUS projekta](STATUS.md) · 📘 [Zvanično uputstvo Poreske uprave za ePorezi (PDF)](KorisnikouputstvoOPPSS.pdf)
 
-<sub>Licenca MIT · Autor: <a href="https://github.com/cuparac">cuparac</a> · Verzija 17.4</sub>
+<sub>Licenca MIT · Autor: <a href="https://github.com/cuparac">cuparac</a> · Verzija 17.5</sub>
 
 </div>

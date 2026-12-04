@@ -85,3 +85,42 @@ def pretrazi(tekst: str, cirilica: Optional[bool] = None) -> List[str]:
 
     rangovi = [(rang(n), i, n) for i, n in enumerate(nazivi)]
     return [n for r, _, n in sorted(rangovi) if r < 3]
+
+
+def proveri_opstinu(naziv: str, poznate: Optional[List[str]] = None) -> Optional[str]:
+    """Napomena za opštinu koja nije na spisku ili je drugačije napisana; None = u redu.
+
+    ``poznate`` su opštine koje je korisnik već koristio (i one važe kao ispravne).
+    Predlog je u pismu kojim je naziv napisan.
+    """
+    import difflib
+    naziv = (naziv or "").strip()
+    if not naziv:
+        return None
+    cirilica = je_cirilica(naziv)
+    nazivi = list(OPSTINE_CIR if cirilica else OPSTINE)
+    k = kljuc_pretrage(naziv)
+    if naziv in nazivi or naziv in (poznate or []):
+        return None
+    po_kljucu = {kljuc_pretrage(o): o for o in nazivi}
+    # "Palilula" / "Stari Grad" bez grada u zagradi su ispravni
+    osnove = {kljuc_pretrage(o.split(" (")[0]): o for o in nazivi if " (" in o}
+    if k in osnove:
+        osnova = osnove[k].split(" (")[0]
+        return None if naziv == osnova else "piše se „%s“?" % osnova
+    if k in po_kljucu:
+        return "piše se „%s“?" % po_kljucu[k]
+    if any(kljuc_pretrage(o) == k for o in (poznate or [])):
+        return None
+    slicne = difflib.get_close_matches(k, list(po_kljucu), n=1, cutoff=0.8)
+    if slicne:
+        return "nije na spisku opština — možda „%s“?" % po_kljucu[slicne[0]]
+    return "nije na spisku opština (proverite)"
+
+
+def predlog_opstine(naziv: str) -> Optional[str]:
+    """Ispravan naziv iz napomene proveri_opstinu (ili None)."""
+    napomena = proveri_opstinu(naziv)
+    if napomena and "„" in napomena:
+        return napomena.split("„", 1)[1].split("“", 1)[0]
+    return None

@@ -569,6 +569,59 @@ class Database:
             (pid, god, r["identifikator"], r["datum"], r["datum_do"], r["iznos_prometa"],
              r["vrsta_prometa"])).fetchone() is not None
 
+    def pripremi_uvoz(self, redovi: List[Tuple[str, Dict[str, Any]]]) -> List[Dict[str, Any]]:
+        """Proverava svaki red pre uvoza (ništa ne upisuje), za prozor sa pregledom.
+
+        Za svaki red: {"oznaka", "podaci", "greske", "upozorenja", "opstina",
+        "postoji"}. ``postoji`` je razlog zašto red ne treba uvoziti (već je u
+        bazi ili se ponavlja u fajlu), inače "".
+        """
+        from .opstine import proveri_opstinu
+        _, god = self._kontekst()
+        poznate = self.koriscene_opstine(najvise=1000)
+        vidjeni = set()
+        stavke = []
+        for oznaka, podaci in redovi:
+            r = normalizuj_unos(podaci)
+            g, u = proveri_unos(r, god)
+            kljuc = (r["identifikator"], r["datum"], r["datum_do"], str(r["iznos_prometa"]),
+                     r["vrsta_prometa"])
+            postoji = ""
+            if not g:
+                if self._postoji_isti(self.conn.cursor(), r):
+                    postoji = "već postoji u bazi"
+                elif kljuc in vidjeni:
+                    postoji = "isti red se ponavlja u fajlu"
+                vidjeni.add(kljuc)
+            stavke.append({"oznaka": oznaka, "podaci": r, "greske": g, "upozorenja": u,
+                           "opstina": proveri_opstinu(r["opstina"], poznate),
+                           "postoji": postoji})
+        return stavke
+
+    def uvezi_pripremljene(self, unosi: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Upisuje izabrane (već proverene) unose u jednoj transakciji, posle backup-a.
+
+        Unosi koji već postoje se i ovde preskaču (sigurnost od duplog uvoza).
+        """
+        pid, god = self._kontekst()
+        greske = []
+        for i, r in enumerate(unosi, start=1):
+            g, _ = proveri_unos(normalizuj_unos(r), god)
+            greske += ["Unos %d: %s" % (i, x) for x in g]
+        if greske:
+            raise GreskaUvoza(greske)
+        self.backup("pre_uvoza")
+        uvezeno = preskoceno = 0
+        with self.transakcija() as c:
+            for r in unosi:
+                r = normalizuj_unos(r)
+                if self._postoji_isti(c, r):
+                    preskoceno += 1
+                    continue
+                self._upisi_unos(c, r, podnosilac_id=pid, godina=god)
+                uvezeno += 1
+        return {"uvezeno": uvezeno, "preskoceno": preskoceno, "upozorenja": []}
+
     def uvezi_unose(self, redovi: List[Tuple[str, Dict[str, Any]]]) -> Dict[str, Any]:
         """Uvozi listu unosa u izabranog podnosioca i godinu.
 

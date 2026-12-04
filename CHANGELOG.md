@@ -4,6 +4,50 @@ Sve značajne izmene OPPSS Generatora su dokumentovane u ovom fajlu.
 
 ---
 
+## [17.5] — 2026-12-04
+
+Izmene posle probe programa.
+
+### Ispravljeno
+- **Izmena unosa:** Vrsta prometa i Identifikator su bili prazni i morali su
+  ponovo da se biraju. Sada su popunjeni onim što je sačuvano.
+- **Promena JMBG → PIB više ne briše cifre.** Ranije je greškom izabran PIB
+  odsecao JMBG na 9 cifara. Sada broj ostaje, a označi se crveno dok se ne
+  vrati tip ili ispravi broj.
+- **Provera nove verzije u .exe/.app:** spakovana aplikacija nije imala
+  sertifikate za https, pa je provera uvek javljala grešku. Sertifikati
+  (`certifi`) se sada pakuju. Poruka navodi tačan razlog i nudi otvaranje
+  stranice sa verzijama. Samoprovera na GitHub-u proverava i ovo.
+- **Napredni filteri:** dugmad „Primeni filter“ i „Očisti filter“ bila su
+  ispod ivice prozora. Prozor je sada veličine sadržaja, a Enter primenjuje
+  filter. Opština se poredi bez obzira na pismo i kvačice.
+- **Statistika:** kad sve staje u prozor, nema klizača i točkić ne pomera sadržaj.
+
+### Novo
+- **Podrazumevano za novi unos:** Vrsta prometa = Sekundarne sirovine,
+  Identifikator = JMBG.
+- **Strelice gore/dole** u poljima Vrsta prometa i Identifikator samo menjaju
+  izbor, bez otvaranja padajućeg menija.
+- **Opština: predlozi se otvaraju sami dok se kuca**, bez prekidanja kucanja.
+  ↓/↑ biraju, Enter ili Tab upisuju i prelaze na sledeće polje, Esc zatvara.
+  Bez izbora ostaje tačno ono što je ukucano.
+- **Duplikat:** prvo i podrazumevano dugme je „Dodaj kao novi“.
+- **Uvoz sa pregledom** (Excel, CSV i XML). Pre uvoza se prikazuju svi redovi
+  sa kvačicom:
+  - ispravni su označeni
+  - redovi sa greškom su crveni i ne mogu da se označe
+  - redovi koji već postoje u bazi ili se ponavljaju u fajlu nisu označeni
+  - opština koje nema na spisku je žuta, uz predlog („Sabac“ → „Šabac“,
+    „Novi Sat“ → „Novi Sad“), i dugme „Ispravi opštine po predlogu“
+  - Označi sve / Poništi sve, brojač i „Uvezi označene (N)“
+
+  Pravilo „sve ili ništa“ je zamenjeno: redovi sa greškom se ne uvoze, ostali mogu.
+- **Windows ARM64** (`OPPS_Generator_v17_ARM64.exe`) za Windows 11 na ARM
+  procesoru (Snapdragon, Surface Pro X). Pravi se i proverava na pravom ARM
+  računaru na GitHub-u.
+
+---
+
 ## [17.4] — 2026-12-04
 
 ### Novo

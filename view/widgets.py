@@ -258,3 +258,156 @@ class Kalendar(tk.Toplevel):
             self.destroy()
         except Exception:
             pass
+
+
+class PoljeSaPredlozima(ttk.Entry):
+    """Polje za slobodan unos sa listom predloga koja se otvara dok se kuca.
+
+    - lista se otvara sama ispod polja i ne prekida kucanje
+    - ↓ / ↑ biraju predlog, Enter ili Tab ga upisuju (i idu na sledeće polje),
+      Esc zatvara listu, klik mišem upisuje predlog
+    - bez izbora predloga ostaje tačno ono što je ukucano (može i mesto
+      kojeg nema na spisku)
+
+    ``izvor(tekst)`` vraća listu predloga za uneti tekst.
+    """
+
+    NAJVISE_REDOVA = 8
+
+    def __init__(self, master: Any, izvor, **kw: Any) -> None:
+        super().__init__(master, **kw)
+        self.izvor = izvor
+        self._popup: Optional[tk.Toplevel] = None
+        self._lista: Optional[tk.Listbox] = None
+        # Sopstveni sloj događaja ispred polja: forma kasnije vezuje svoje
+        # Enter/Tab direktno na polje, a ovo mora da se izvrši pre toga.
+        oznaka = "PredloziPolje%d" % id(self)
+        self.bindtags((oznaka,) + self.bindtags())
+        self.bind_class(oznaka, "<KeyRelease>", self._kucanje)
+        self.bind_class(oznaka, "<Down>", lambda e: self._pomeri(1))
+        self.bind_class(oznaka, "<Up>", lambda e: self._pomeri(-1))
+        self.bind_class(oznaka, "<Return>", self._potvrdi)
+        self.bind_class(oznaka, "<KP_Enter>", self._potvrdi)
+        self.bind_class(oznaka, "<Tab>", self._potvrdi)
+        self.bind_class(oznaka, "<Escape>", self._esc)
+        self.bind_class(oznaka, "<FocusOut>", lambda e: self.after(150, self._mozda_sakrij))
+        self.bind("<Destroy>", lambda e: self.sakrij(), add="+")
+
+    # --- prikaz -----------------------------------------------------------
+    def vidljiva(self) -> bool:
+        return bool(self._popup) and self._popup.winfo_exists() and self._popup.winfo_ismapped()
+
+    def predlozi(self) -> list:
+        return list(self._lista.get(0, "end")) if self.vidljiva() else []
+
+    def _napravi(self) -> None:
+        self._popup = tk.Toplevel(self)
+        self._popup.wm_overrideredirect(True)
+        try:
+            self._popup.wm_attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        self._lista = tk.Listbox(self._popup, activestyle="none", exportselection=False,
+                                 selectbackground="#2f6fdf", selectforeground="#ffffff",
+                                 relief="solid", borderwidth=1, highlightthickness=0)
+        self._lista.pack(fill="both", expand=True)
+        self._lista.bind("<ButtonRelease-1>", self._klik)
+        prozor = self.winfo_toplevel()
+        # Pomeranje prozora zatvara listu (Configure stiže i od elemenata
+        # prozora, pa se gleda samo sam prozor)
+        prozor.bind("<Configure>", lambda e: self.sakrij() if e.widget is prozor else None, add="+")
+
+    def prikazi(self, stavke: list) -> None:
+        if not stavke:
+            self.sakrij()
+            return
+        if not (self._popup and self._popup.winfo_exists()):
+            self._napravi()
+        self._lista.delete(0, "end")
+        for s in stavke:
+            self._lista.insert("end", s)
+        self._lista.configure(height=min(len(stavke), self.NAJVISE_REDOVA))
+        self.update_idletasks()
+        x, y = self.winfo_rootx(), self.winfo_rooty() + self.winfo_height()
+        self._popup.geometry("%dx%d+%d+%d" % (self.winfo_width(), self._lista.winfo_reqheight(), x, y))
+        self._popup.deiconify()
+        self._popup.lift()
+
+    def sakrij(self) -> None:
+        if self._popup is not None:
+            try:
+                self._popup.withdraw()
+            except tk.TclError:
+                self._popup = None
+
+    def _mozda_sakrij(self) -> None:
+        try:
+            fokus = self.focus_get()
+        except (KeyError, tk.TclError):
+            fokus = None
+        if fokus is not self and fokus is not self._lista:
+            self.sakrij()
+
+    # --- tastatura i miš ----------------------------------------------------
+    def _kucanje(self, e: tk.Event) -> None:
+        if e.keysym in ("Down", "Up", "Return", "KP_Enter", "Tab", "ISO_Left_Tab", "Escape",
+                        "Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R",
+                        "Meta_L", "Meta_R", "Left", "Right", "Home", "End"):
+            return
+        tekst = self.get()
+        if not tekst.strip():
+            self.sakrij()
+            return
+        stavke = self.izvor(tekst)
+        # Ako je ukucano tačno jedno od ponuđenog, nema potrebe za listom
+        if len(stavke) == 1 and stavke[0] == tekst:
+            self.sakrij()
+            return
+        self.prikazi(stavke)
+
+    def _pomeri(self, korak: int) -> str:
+        if not self.vidljiva():
+            self.prikazi(self.izvor(self.get()))
+            if self.vidljiva() and korak > 0:
+                self._izaberi_red(0)
+            return "break"
+        izbor = self._lista.curselection()
+        i = (izbor[0] + korak) if izbor else (0 if korak > 0 else -1)
+        if i < 0:
+            self._lista.selection_clear(0, "end")   # nazad u polje (bez izbora)
+            return "break"
+        self._izaberi_red(min(i, self._lista.size() - 1))
+        return "break"
+
+    def _izaberi_red(self, i: int) -> None:
+        self._lista.selection_clear(0, "end")
+        self._lista.selection_set(i)
+        self._lista.activate(i)
+        self._lista.see(i)
+
+    def _upisi(self, vrednost: str) -> None:
+        self.delete(0, "end")
+        self.insert(0, vrednost)
+        self.icursor("end")
+        self.sakrij()
+
+    def _potvrdi(self, e: tk.Event) -> None:
+        # Bez "break": posle upisa forma i dalje prelazi na sledeće polje
+        if self.vidljiva():
+            izbor = self._lista.curselection()
+            if izbor:
+                self._upisi(self._lista.get(izbor[0]))
+            else:
+                self.sakrij()
+
+    def _esc(self, e: tk.Event) -> Optional[str]:
+        if self.vidljiva():
+            self.sakrij()
+            return "break"
+        return None
+
+    def _klik(self, e: tk.Event) -> None:
+        i = self._lista.nearest(e.y)
+        if i >= 0:
+            self._upisi(self._lista.get(i))
+        self.focus_set()

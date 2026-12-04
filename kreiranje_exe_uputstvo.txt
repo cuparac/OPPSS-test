@@ -12,11 +12,11 @@ NAJLAKŠE — BEZ PRAVLJENJA: gotov .exe se skida sa GitHub-a, strana
 repozitorijuma → Releases → poslednja verzija. Novi Release nastaje sam kad
 se pošalje oznaka verzije:
 
-    git tag v17.1
-    git push origin v17.1
+    git tag v17.5
+    git push origin main v17.5
 
-GitHub tada napravi oba .exe, pokrene testove i samoproveru, i tek ako sve
-prođe objavi Release.
+GitHub tada napravi sve .exe (64-bit, 32-bit, ARM64) i Mac aplikacije,
+pokrene testove i samoproveru, i tek ako sve prođe objavi Release.
 
 
 ================================================================================
@@ -27,6 +27,10 @@ prođe objavi Release.
 
   64-bitni .exe   radi na 64-bitnom Windows-u 10/11. Preporučeno.
                   Sve radi, uključujući tab "Grafikoni".
+
+  ARM64 .exe      Windows 11 na ARM procesoru (Snapdragon, Surface Pro X).
+                  Pravi ga GitHub (Releases). Na takvom računaru radi i
+                  64-bitni .exe, kroz ugrađenu emulaciju, samo sporije.
 
   32-bitni .exe   radi i na 32-bitnom i na 64-bitnom Windows-u.
                   Sve radi OSIM taba "Grafikoni" (biblioteka matplotlib
@@ -85,7 +89,7 @@ Ako nešto ne uspe, prozor ostaje otvoren — napravite snimak ekrana poruke.
 U Command Prompt-u (cmd), u folderu v17:
 
     py -3 -m venv .venv_exe
-    .venv_exe\Scripts\python -m pip install lxml reportlab openpyxl xlrd pyinstaller
+    .venv_exe\Scripts\python -m pip install lxml reportlab openpyxl xlrd certifi pyinstaller
     .venv_exe\Scripts\python -m pip install matplotlib          (samo 64-bit)
     .venv_exe\Scripts\python -m unittest discover -s tests
     .venv_exe\Scripts\python -m PyInstaller --onefile --windowed --name "OPPS_Generator_v17" --add-data "opps.xsd;." opps_generator_gui.py

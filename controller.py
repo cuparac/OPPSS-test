@@ -19,10 +19,12 @@ from model import (Database, GreskaPrijave, GreskaUvoza, VRSTE_IDENTIFIKATORA,
                    VRSTE_PROMETA, datum_u_iso, generisi_html_izvestaj, generisi_pdf_izvestaj,
                    generisi_xml, procitaj_xml_prijavu, pronadji_stare_baze, proveri_unos,
                    telefon_cifre, uvezi_staru_bazu)
+from model.pismo import kljuc_pretrage
 from model.putanje import folder_podataka, folder_programa
 from model.verzija import VERZIJA
 from view.dialogs import (ProzorFiltera, ProzorGresaka, ProzorPodnosioca,
-                          ProzorPreslovljavanja, ProzorPretrage, ProzorStatistike)
+                          ProzorPregledaUvoza, ProzorPreslovljavanja, ProzorPretrage,
+                          ProzorStatistike)
 
 if TYPE_CHECKING:
     from view.main_window import MainWindow
@@ -148,8 +150,9 @@ class Controller:
         rezultat: Dict[str, Any] = {}
 
         def posao() -> None:
-            from model.azuriranje import najnovija_verzija
-            rezultat["v"] = najnovija_verzija()
+            from model import azuriranje
+            rezultat["v"] = azuriranje.najnovija_verzija()
+            rezultat["greska"] = azuriranje.poslednja_greska
             rezultat["gotovo"] = True
 
         threading.Thread(target=posao, daemon=True).start()
@@ -159,20 +162,24 @@ class Controller:
                 if pokusaj < 40:
                     self.view.after(250, cekaj, pokusaj + 1)
                 elif rucno:
-                    messagebox.showinfo("Nova verzija", "GitHub ne odgovara — pokušajte kasnije.",
-                                        parent=self.view)
+                    self._javi_verziju(None, True, "GitHub nije odgovorio za 10 sekundi.")
                 return
-            self._javi_verziju(rezultat.get("v"), rucno)
+            self._javi_verziju(rezultat.get("v"), rucno, rezultat.get("greska", ""))
 
         self.view.after(250, cekaj)
 
-    def _javi_verziju(self, nadjena: Optional[Tuple[str, str]], rucno: bool) -> None:
-        from model.azuriranje import novija_od
+    def _javi_verziju(self, nadjena: Optional[Tuple[str, str]], rucno: bool,
+                      greska: str = "") -> None:
+        from model.azuriranje import ADRESA_IZDANJA, novija_od
         if not nadjena:
+            if greska:
+                logger.info("Provera nove verzije: %s", greska)
             if rucno:
-                messagebox.showinfo("Nova verzija",
-                                    "Provera nije uspela (nema interneta ili GitHub ne odgovara).",
-                                    parent=self.view)
+                if messagebox.askyesno(
+                        "Nova verzija",
+                        "Provera nije uspela.\n\n%s\n\nOtvoriti stranicu sa verzijama u "
+                        "pregledaču?" % (greska or "Nepoznat razlog."), parent=self.view):
+                    webbrowser.open(ADRESA_IZDANJA)
             return
         oznaka, adresa = nadjena
         if novija_od(oznaka, VERZIJA):
@@ -475,7 +482,7 @@ class Controller:
         def prolazi(o: Dict[str, Any]) -> bool:
             if vrsta and o.get("vrsta_prometa") != vrsta:
                 return False
-            if opstina and o.get("opstina", "") != opstina:
+            if opstina and kljuc_pretrage(o.get("opstina", "")) != kljuc_pretrage(opstina):
                 return False
             iznos = o.get("iznos_prometa", 0)
             if iznos < min_val or (max_val is not None and iznos > max_val):
@@ -624,10 +631,30 @@ class Controller:
         if not fajl:
             return
         try:
-            self._posle_uvoza(self.db.uvezi_unose(self.db.procitaj_tabelu(fajl)))
+            redovi = self.db.procitaj_tabelu(fajl)
         except GreskaUvoza as e:
             ProzorGresaka(self.view, "Uvoz nije izvršen",
-                          "Ništa nije uvezeno. Ispravite greške u fajlu i pokušajte ponovo:", e.greske)
+                          "Fajl ne može da se uveze. Ispravite ga i pokušajte ponovo:", e.greske)
+            return
+        self.pregled_uvoza(redovi, os.path.basename(fajl))
+
+    def pregled_uvoza(self, redovi: List[Tuple[str, Dict[str, Any]]], naslov: str,
+                      napomene: Optional[List[str]] = None) -> Optional[ProzorPregledaUvoza]:
+        """Prozor sa svim redovima i kvačicama; uvoze se samo označeni."""
+        if not redovi:
+            messagebox.showinfo("Uvoz", "Fajl ne sadrži nijedan unos.", parent=self.view)
+            return None
+        stavke = self.db.pripremi_uvoz(redovi)
+        return ProzorPregledaUvoza(self.view, stavke, naslov, self._uvezi_izabrane, napomene)
+
+    def _uvezi_izabrane(self, unosi: List[Dict[str, Any]]) -> bool:
+        try:
+            rezultat = self.db.uvezi_pripremljene(unosi)
+        except GreskaUvoza as e:
+            ProzorGresaka(self.view, "Uvoz nije izvršen", "Ništa nije uvezeno:", e.greske)
+            return False
+        self._posle_uvoza(rezultat)
+        return True
 
     def import_xml(self) -> None:
         if not self._ima_kontekst():
@@ -649,16 +676,8 @@ class Controller:
         if xml_pib and xml_pib != p.get("pib_jmbg"):
             napomene.append("• PIB/JMBG podnosioca u fajlu (%s) nije isti kao kod izabranog (%s)."
                             % (xml_pib, p.get("pib_jmbg", "")))
-        if not messagebox.askyesno(
-                "Uvoz XML-a",
-                "Uvesti %d unosa u podnosioca „%s“, %s. godina?\n\n%s"
-                % (len(prijava["unosi"]), p.get("naziv", ""), self.db.godina, "\n".join(napomene)),
-                parent=self.view):
-            return
-        try:
-            self._posle_uvoza(self.db.uvezi_unose(prijava["unosi"]))
-        except GreskaUvoza as e:
-            ProzorGresaka(self.view, "Uvoz nije izvršen", "Ništa nije uvezeno:", e.greske)
+        napomene.insert(0, "Uvoz u podnosioca „%s“, %s. godina." % (p.get("naziv", ""), self.db.godina))
+        self.pregled_uvoza(prijava["unosi"], os.path.basename(fajl), napomene)
 
     def export_html(self) -> None:
         if not self._ima_kontekst():

@@ -18,7 +18,7 @@ import traceback
 from model.verzija import VERZIJA
 from model import (DUZINA_IDENTIFIKATORA, VRSTE_IDENTIFIKATORA, VRSTE_PROMETA,
                    datum_za_prikaz, proveri_podnosioca, validan_ebs, validan_jmbg, validan_pib)
-from view.widgets import DatumEntry, Kalendar, vezi_samo_cifre_telefon
+from view.widgets import DatumEntry, Kalendar, PoljeSaPredlozima, vezi_samo_cifre_telefon
 from view.dialogs import ProzorDuplikata
 
 logger = logging.getLogger(__name__)
@@ -920,41 +920,41 @@ class MainWindow(tk.Tk):
     # ------------------------------------------------------------------
     # Forma za unos/izmenu osobe (GUI + delegacija validacije/snimanja)
     # ------------------------------------------------------------------
-    def _polje_opstine(self, roditelj: Any) -> ttk.Combobox:
-        """Opština: kuca se slobodno, a spisak (strelica nadole) se sužava na
-        opštine koje odgovaraju unetom tekstu. Radi u oba pisma: ako se kuca
-        ćirilicom, spisak je na ćirilici. Na vrhu su već korišćene opštine."""
-        from model.opstine import pretrazi, spisak
-        from model.pismo import je_cirilica, kljuc_pretrage
+    @staticmethod
+    def _strelice_menjaju_izbor(cb: ttk.Combobox) -> None:
+        """Strelice gore/dole menjaju izbor bez otvaranja padajućeg menija."""
+        def pomeri(korak: int) -> str:
+            vrednosti = list(cb["values"])
+            if vrednosti:
+                i = vrednosti.index(cb.get()) if cb.get() in vrednosti else 0
+                novi = max(0, min(len(vrednosti) - 1, i + korak))
+                if novi != i:
+                    cb.current(novi)
+                    cb.event_generate("<<ComboboxSelected>>")
+            return "break"
+        cb.bind("<Down>", lambda e: pomeri(1))
+        cb.bind("<Up>", lambda e: pomeri(-1))
+
+    def _polje_opstine(self, roditelj: Any) -> "PoljeSaPredlozima":
+        """Opština: kuca se slobodno, a ispod polja se sama otvara lista
+        predloga (u pismu kojim se kuca). Na vrhu su već korišćene opštine."""
+        from model.opstine import pretrazi
+        from model.pismo import kljuc_pretrage
         koriscene: list = []
         if getattr(self, "db", None) is not None:
             try:
                 koriscene = self.db.koriscene_opstine()
             except Exception:  # noqa: BLE001
                 koriscene = []
-        # Pismo praznog spiska = pismo kojim su pisani dosadašnji unosi
-        cirilica = je_cirilica(" ".join(koriscene))
 
-        def spoji(svoje: list, ponuda: list) -> list:
-            vec = {kljuc_pretrage(o) for o in svoje}
-            return svoje + [o for o in ponuda if kljuc_pretrage(o) not in vec]
-
-        sve = spoji(koriscene, spisak(cirilica))
-        cb = ttk.Combobox(roditelj, values=sve, width=38)
-
-        def filtriraj(dogadjaj: Any) -> None:
-            if dogadjaj.keysym in ("Up", "Down", "Return", "Tab", "Escape", "ISO_Left_Tab"):
-                return
-            tekst = cb.get()
-            if not tekst.strip():
-                cb["values"] = sve
-                return
+        def izvor(tekst: str) -> list:
             t = kljuc_pretrage(tekst)
-            svoje = [o for o in koriscene if t in kljuc_pretrage(o)]
-            cb["values"] = spoji(svoje, pretrazi(tekst))
+            svoje = [o for o in koriscene if t in kljuc_pretrage(o)] if t else list(koriscene)
+            vec = {kljuc_pretrage(o) for o in svoje}
+            ostale = [o for o in pretrazi(tekst) if kljuc_pretrage(o) not in vec] if t else []
+            return svoje + ostale
 
-        cb.bind("<KeyRelease>", filtriraj)
-        return cb
+        return PoljeSaPredlozima(roditelj, izvor, width=40)
 
     def forma_osobe(self, podrazumevano: Optional[Dict[str, Any]] = None, indeks_izmene: Optional[int] = None) -> tk.Toplevel:
         """Otvara formu za unos/izmenu osobe.
@@ -996,8 +996,10 @@ class MainWindow(tk.Tk):
             ttk.Label(okvir, text=label).grid(row=row, column=0, sticky="w", pady=4)
             if opcije:
                 cb = ttk.Combobox(okvir, values=opcije, state="readonly", width=38)
-                cb.current(0)
+                # Podrazumevano za novi unos: sekundarne sirovine, JMBG
+                cb.current(1 if key == "vrsta_tip" else 0)
                 cb.grid(row=row, column=1, padx=10, pady=4)
+                self._strelice_menjaju_izbor(cb)
                 entries[key] = cb
             elif key in ("datum_unos", "datum_do"):
                 de = DatumEntry(okvir, width=40)
@@ -1037,6 +1039,9 @@ class MainWindow(tk.Tk):
                 lim = limit_za_tip()
                 if not v:
                     napomena_id.config(text="(%d cifara)" % lim, foreground="gray")
+                elif len(v) > lim:
+                    napomena_id.config(text="[X] %d cifara, a %s ima %d — proverite tip"
+                                       % (len(v), entries["id_tip"].get(), lim), foreground="red")
                 elif len(v) < lim:
                     napomena_id.config(text="(uneseno %d/%d)" % (len(v), lim), foreground="gray")
                 elif entries["id_tip"].get() == "JMBG":
@@ -1057,9 +1062,9 @@ class MainWindow(tk.Tk):
                 napomena_id.config(text="GRESKA: " + str(e), foreground="red")
 
         def azuriraj_limit() -> None:
-            lim = limit_za_tip()
-            if len(entries["identifikator"].get()) > lim:
-                entries["identifikator"].delete(lim, "end")
+            # Promena tipa (npr. JMBG → PIB) NE briše cifre: broj se samo
+            # označi kao neispravan, pa se lako vrati tip ili ispravi broj.
+            duzina_pre["n"] = len(entries["identifikator"].get())
             proveri_identifikator()
 
         info_dupli = ttk.Label(okvir, text="", foreground="blue", font=("Segoe UI", 9), wraplength=260)
@@ -1068,17 +1073,24 @@ class MainWindow(tk.Tk):
         # Broj za koji su podaci već prepisani — da se ne prepisuju ponovo
         # (i ne pregaze ručne izmene) na svaki sledeći taster.
         prepisano_za = {"broj": None}
+        duzina_pre = {"n": 0}
 
         def na_kucanje(ev: Optional[tk.Event] = None) -> None:
             try:
                 if ev is not None and ev.keysym in ("BackSpace", "Delete", "Left",
                                                     "Right", "Home", "End", "Tab", "Return"):
+                    duzina_pre["n"] = len(entries["identifikator"].get())
                     proveri_identifikator()
                     return
                 lim = limit_za_tip()
-                c = "".join(x for x in entries["identifikator"].get() if x.isdigit())[:lim]
-                entries["identifikator"].delete(0, "end")
-                entries["identifikator"].insert(0, c)
+                c = "".join(x for x in entries["identifikator"].get() if x.isdigit())
+                # Ne raste preko dužine za izabrani tip, ali ni ne seče već uneto
+                # (npr. 13 cifara JMBG-a posle greškom izabranog PIB-a).
+                c = c[:max(lim, duzina_pre["n"])]
+                duzina_pre["n"] = len(c)
+                if c != entries["identifikator"].get():
+                    entries["identifikator"].delete(0, "end")
+                    entries["identifikator"].insert(0, c)
                 proveri_identifikator()
 
                 broj = entries["identifikator"].get().strip()
@@ -1141,7 +1153,10 @@ class MainWindow(tk.Tk):
                         except ValueError:
                             pass
                     continue
-                vrednost = podrazumevano.get(mapa.get(key, key), "")
+                if key in mapa:
+                    w.set(mapa[key])
+                    continue
+                vrednost = podrazumevano.get(key, "")
                 if hasattr(w, "set"):
                     w.set(vrednost)
                 else:
@@ -1154,7 +1169,7 @@ class MainWindow(tk.Tk):
                 ishod = self.controller.sacuvaj_osobu(entries, indeks_izmene, parent=win)
                 if ishod == "duplikat":
                     # Postoji unos sa istim identifikatorom i datumom - pokaži
-                    # prozor sa tri jasne opcije (Zameni / Dodaj kao novi / Ne snimaj).
+                    # prozor sa tri jasne opcije (Dodaj kao novi / Zameni / Ne snimaj).
                     dlg = ProzorDuplikata(win, entries["identifikator"].get().strip(),
                                           self.controller._podaci_za_snimanje["datum"],
                                           self.controller._duplikat)

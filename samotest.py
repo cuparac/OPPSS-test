@@ -97,6 +97,17 @@ def pokreni(izlaz: str) -> int:
             raise AssertionError("pročitano %d redova umesto 1" % n)
         return "izvoz i uvoz .xlsx radi, xlrd spakovan"
 
+    def mreza() -> str:
+        # Bez interneta je ovo samo informacija; na GitHub-u (OPPS_SAMOTEST_MREZA=1)
+        # mora da prođe — tako se proverava da su sertifikati za https spakovani.
+        from model import azuriranje
+        nadjena = azuriranje.najnovija_verzija()
+        if nadjena:
+            return "https radi, poslednja verzija na GitHub-u: %s" % nadjena[0]
+        if os.environ.get("OPPS_SAMOTEST_MREZA") == "1":
+            raise AssertionError(azuriranje.poslednja_greska)
+        return "preskočeno (%s)" % azuriranje.poslednja_greska
+
     def grafikoni() -> str:
         try:
             import matplotlib  # noqa: F401
@@ -114,6 +125,7 @@ def pokreni(izlaz: str) -> int:
         korak("Prozor programa (tkinter)", prozor)
         stanje["db"].zatvori()
     korak("Grafikoni (matplotlib)", grafikoni)
+    korak("Provera nove verzije (https, certifi)", mreza)
 
     ok = all(r[1] for r in rezultati)
     linije = ["OPPS Generator v17 — samoprovera: %s" % ("SVE U REDU" if ok else "GREŠKA"),

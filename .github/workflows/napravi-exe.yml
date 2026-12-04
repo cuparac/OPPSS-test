@@ -49,16 +49,21 @@ jobs:
   exe:
     needs: [verzija]
     if: always() && github.ref_type != 'branch' && needs.verzija.result != 'failure'
-    name: Windows ${{ matrix.bita }}-bit
-    runs-on: windows-latest
+    name: Windows ${{ matrix.naziv }}
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - arch: x64
-            bita: 64
-          - arch: x86
-            bita: 32
+          - naziv: 64bit          # običan Windows 10/11
+            arch: x64
+            runner: windows-latest
+          - naziv: 32bit          # stari 32-bitni Windows
+            arch: x86
+            runner: windows-latest
+          - naziv: ARM64          # Windows na ARM procesoru (Snapdragon, Surface Pro X)
+            arch: arm64
+            runner: windows-11-arm
     steps:
       - uses: actions/checkout@v7
 
@@ -70,10 +75,11 @@ jobs:
       - name: Instalacija paketa
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "lxml>=4.6" reportlab openpyxl xlrd pyinstaller
+          python -m pip install "lxml>=4.6" reportlab openpyxl xlrd certifi pyinstaller
 
-      - name: Matplotlib (grafikoni, samo 64-bit)
-        if: matrix.bita == 64
+      - name: Matplotlib (grafikoni; 32-bit ga nema, ARM64 ako postoji)
+        if: matrix.arch != 'x86'
+        continue-on-error: ${{ matrix.arch == 'arm64' }}
         run: python -m pip install --only-binary ":all:" matplotlib
 
       - name: Testovi
@@ -82,14 +88,16 @@ jobs:
       - name: PyInstaller
         run: >
           python -m PyInstaller --noconfirm --clean --onefile --windowed
-          --name "OPPS_Generator_v17_${{ matrix.bita }}bit"
+          --name "OPPS_Generator_v17_${{ matrix.naziv }}"
           --add-data "opps.xsd;."
           opps_generator_gui.py
 
       - name: Samoprovera gotovog exe (na Windows-u)
         shell: pwsh
+        env:
+          OPPS_SAMOTEST_MREZA: "1"   # i provera nove verzije (https) mora da radi
         run: |
-          $f = "dist/OPPS_Generator_v17_${{ matrix.bita }}bit.exe"
+          $f = "dist/OPPS_Generator_v17_${{ matrix.naziv }}.exe"
           if (-not (Test-Path $f)) { throw "Nema $f" }
           "{0:N1} MB" -f ((Get-Item $f).Length / 1MB)
           # exe se pokreće iz praznog foldera, da šemu mora da nađe u sebi
@@ -103,9 +111,9 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: OPPS_Generator_v17_${{ matrix.bita }}bit
+          name: OPPS_Generator_v17_${{ matrix.naziv }}
           path: |
-            dist/OPPS_Generator_v17_${{ matrix.bita }}bit.exe
+            dist/OPPS_Generator_v17_${{ matrix.naziv }}.exe
             samotest.txt
             README.md
             kreiranje_exe_uputstvo.txt
@@ -136,7 +144,7 @@ jobs:
       - name: Instalacija paketa
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "lxml>=4.6" reportlab matplotlib openpyxl xlrd pyinstaller
+          python -m pip install "lxml>=4.6" reportlab matplotlib openpyxl xlrd certifi pyinstaller
 
       - name: numpy za starije macOS (samo Intel)
         if: matrix.arch == 'x86_64'
@@ -157,6 +165,8 @@ jobs:
           opps_generator_gui.py
 
       - name: Samoprovera gotove aplikacije
+        env:
+          OPPS_SAMOTEST_MREZA: "1"
         run: |
           APP="dist/OPPS Generator.app"
           file "$APP/Contents/MacOS/OPPS Generator" | grep -q ${{ matrix.arch }}
@@ -180,7 +190,9 @@ jobs:
   release:
     name: GitHub Release
     needs: [exe, mac]
-    if: github.ref_type == 'tag'
+    # ARM64 je nov: ako samo on ne uspe, ostale verzije se ipak objavljuju
+    # (64/32-bit i Mac moraju da postoje — bez njih cp ispod prekida objavu).
+    if: always() && github.ref_type == 'tag' && needs.mac.result == 'success' && needs.exe.result != 'cancelled'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -197,6 +209,8 @@ jobs:
           mkdir -p izdanje
           cp artefakti/OPPS_Generator_v17_64bit/dist/OPPS_Generator_v17_64bit.exe izdanje/
           cp artefakti/OPPS_Generator_v17_32bit/dist/OPPS_Generator_v17_32bit.exe izdanje/
+          ARM=artefakti/OPPS_Generator_v17_ARM64/dist/OPPS_Generator_v17_ARM64.exe
+          if [ -f "$ARM" ]; then cp "$ARM" izdanje/; else echo "::warning::ARM64 .exe nije napravljen"; fi
           cp artefakti/OPPS_Generator_v17_Mac_arm64/OPPS_Generator_v17_Mac_arm64.zip izdanje/
           cp artefakti/OPPS_Generator_v17_Mac_Intel/OPPS_Generator_v17_Mac_Intel.zip izdanje/
           cp artefakti/OPPS_Generator_v17_64bit/kreiranje_exe_uputstvo.txt izdanje/
@@ -207,12 +221,13 @@ jobs:
           |---|---|
           | **OPPS_Generator_v17_64bit.exe** | 64-bitni Windows 10/11 — preporučeno, sve radi |
           | **OPPS_Generator_v17_32bit.exe** | 32-bitni Windows — sve osim taba „Grafikoni“ |
+          | **OPPS_Generator_v17_ARM64.exe** | Windows 11 na ARM procesoru (Snapdragon, Surface Pro X) |
 
           - Ne treba instalacija: .exe stavite u npr. `Dokumenti\OPPS\` (NE u Program Files) i pokrenite.
           - Program pored .exe pravi folder `podaci` (baza, backup, log).
           - Backup može dodatno da ide u OneDrive / Google Drive: Datoteka → Gde se čuva backup.
           - Pri prvom pokretanju Windows može da upozori („Windows protected your PC“): More info → Run anyway.
-          - Oba .exe su prošla testove i samoproveru na Windows-u pre objavljivanja.
+          - Svi .exe su prošli testove i samoproveru na Windows-u pre objavljivanja (ARM64 na pravom ARM računaru).
 
           ## OPPS Generator — Mac
 
@@ -231,6 +246,7 @@ jobs:
           - Obe Mac verzije su prošle testove i samoproveru pre objavljivanja.
           BELESKE
           sed -i 's/^          //' beleske.md
+          [ -f izdanje/OPPS_Generator_v17_ARM64.exe ] || sed -i '/ARM64.exe/d' beleske.md
           gh release create "$TAG" izdanje/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "OPPS Generator $TAG" \

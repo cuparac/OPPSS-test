@@ -39,8 +39,13 @@ class ProzorFiltera(tk.Toplevel):
         self.db = db
         self.godina = godina
         self.title("Napredni filteri")
-        self.geometry("400x350")
+        # Bez fiksne veličine: prozor je onoliki koliko sadržaj traži, pa se
+        # dugmad "Primeni filter" / "Očisti filter" uvek vide.
+        self.resizable(False, False)
+        self.transient(parent)
         self.grab_set()
+        self.bind("<Return>", lambda e: self.primeni())
+        self.bind("<Escape>", lambda e: self.destroy())
 
         okvir = ttk.Frame(self, padding=20)
         okvir.pack(fill="both", expand=True)
@@ -56,7 +61,13 @@ class ProzorFiltera(tk.Toplevel):
 
         # Filter po opštini
         ttk.Label(okvir, text="Opština:", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(0, 5))
-        opstine = sorted(set(o.get("opstina", "") for o in db.ucitaj_ljude()))
+        # Iste opštine pisane različito (Šabac / Шабац / SABAC) su jedna stavka
+        from model.pismo import kljuc_pretrage
+        po_kljucu: Dict[str, str] = {}
+        for o in db.ucitaj_ljude():
+            if o.get("opstina"):
+                po_kljucu.setdefault(kljuc_pretrage(o["opstina"]), o["opstina"])
+        opstine = sorted(po_kljucu.values(), key=kljuc_pretrage)
         self.opstina_var = tk.StringVar(value="Sve")
         ttk.Combobox(okvir, textvariable=self.opstina_var, values=["Sve"] + opstine, state="readonly", width=35).pack(anchor="w")
 
@@ -81,18 +92,33 @@ class ProzorFiltera(tk.Toplevel):
 
         ttk.Separator(okvir, orient="horizontal").pack(fill="x", pady=10)
 
-        btn_primeni = ttk.Button(okvir, text="Primeni filter", command=self.primeni)
-        btn_primeni.pack(side="left", padx=5)
-        btn_ocisti = ttk.Button(okvir, text="Očisti filter", command=self.ocisti)
+        dugmad = ttk.Frame(okvir)
+        dugmad.pack(fill="x")
+        btn_primeni = ttk.Button(dugmad, text="Primeni filter", command=self.primeni)
+        btn_primeni.pack(side="left", padx=(0, 5))
+        btn_ocisti = ttk.Button(dugmad, text="Očisti filter", command=self.ocisti)
         btn_ocisti.pack(side="left", padx=5)
+        ttk.Button(dugmad, text="Zatvori", command=self.destroy).pack(side="right")
+        self.update_idletasks()
+        try:
+            x = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_reqwidth()) // 2
+            y = parent.winfo_rooty() + 60
+            self.geometry("+%d+%d" % (max(x, 0), max(y, 0)))
+        except tk.TclError:
+            pass
 
     def primeni(self) -> None:
         """Primenjuje filtere na tabelu."""
+        for naziv, v in (("Min", self.min_var.get()), ("Max", self.max_var.get())):
+            if v.strip() and not v.strip().replace(".", "").isdigit():
+                messagebox.showerror("Napredni filteri", "%s iznos mora biti ceo broj." % naziv,
+                                     parent=self)
+                return
         self.parent.filtriraj_tabelu(
             vrsta=self.vrsta_var.get() if self.vrsta_var.get() != "Sve" else None,
             opstina=self.opstina_var.get() if self.opstina_var.get() != "Sve" else None,
-            min_iznos=self.min_var.get(),
-            max_iznos=self.max_var.get(),
+            min_iznos=self.min_var.get().replace(".", ""),
+            max_iznos=self.max_var.get().replace(".", ""),
             datum_filter=self.datum_var.get() if self.datum_var.get() != "Sve" else None,
         )
         self.destroy()
@@ -385,10 +411,30 @@ class ProzorStatistike(tk.Toplevel):
         platno.pack(side="left", fill="both", expand=True)
         okvir = ttk.Frame(platno, padding=10)
         prozor_id = platno.create_window((0, 0), window=okvir, anchor="nw")
-        okvir.bind("<Configure>", lambda e: platno.configure(scrollregion=platno.bbox("all")))
-        platno.bind("<Configure>", lambda e: platno.itemconfigure(prozor_id, width=e.width))
+        def staje() -> bool:
+            return okvir.winfo_reqheight() <= platno.winfo_height()
+
+        def raspored(e: Optional[tk.Event] = None) -> None:
+            # Kad sve staje: nema klizača i nema pomeranja točkićem
+            if staje():
+                platno.configure(scrollregion=(0, 0, 0, platno.winfo_height()))
+                platno.yview_moveto(0)
+                klizac.pack_forget()
+            else:
+                platno.configure(scrollregion=platno.bbox("all"))
+                if not klizac.winfo_ismapped():
+                    klizac.pack(side="right", fill="y", before=platno)
+
+        okvir.bind("<Configure>", raspored)
+
+        def promena_velicine(e: tk.Event) -> None:
+            platno.itemconfigure(prozor_id, width=e.width)
+            raspored()
+        platno.bind("<Configure>", promena_velicine)
 
         def tockic(e: tk.Event) -> None:
+            if staje():
+                return
             if e.num == 4 or e.delta > 0:
                 platno.yview_scroll(-1, "units")
             else:
@@ -602,12 +648,14 @@ class ProzorDuplikata(tk.Toplevel):
         dugmad = ttk.Frame(okvir)
         dugmad.pack(fill="x")
 
-        btn_zameni = ttk.Button(dugmad, text="Zameni (obriši staro, snimi novo)",
-                                command=lambda: self._izaberi("zameni"))
-        btn_zameni.pack(fill="x", pady=3)
+        # Prvo (i podrazumevano za Enter) je "Dodaj kao novi": ista osoba
+        # često preda robu više puta u godini, pa je to najčešći izbor.
         btn_dodaj = ttk.Button(dugmad, text="Dodaj kao novi (snimi bez brisanja)",
                                command=lambda: self._izaberi("dodaj"))
         btn_dodaj.pack(fill="x", pady=3)
+        btn_zameni = ttk.Button(dugmad, text="Zameni (obriši staro, snimi novo)",
+                                command=lambda: self._izaberi("zameni"))
+        btn_zameni.pack(fill="x", pady=3)
         btn_preskoci = ttk.Button(dugmad, text="Ne snimaj (odustani)",
                                   command=lambda: self._izaberi("preskoci"))
         btn_preskoci.pack(fill="x", pady=3)
@@ -618,12 +666,12 @@ class ProzorDuplikata(tk.Toplevel):
         # Izbor se pamti u self._izbor_idx umesto da se čita focus_get() — fokus
         # ne postoji dok prozor nije prikazan, pa bi Enter na samom otvaranju
         # promašio dugme.
-        self._dugmad = [btn_zameni, btn_dodaj, btn_preskoci]
+        self._dugmad = [btn_dodaj, btn_zameni, btn_preskoci]
         self._izbor_idx = 0
 
         # Stil za izabrano dugme da se vidi koje će Enter potvrditi.
         try:
-            stil = ttk.Style()
+            stil = ttk.Style(self)
             stil.configure("Izabrano.TButton", font=("Segoe UI", 9, "bold"))
         except Exception:
             pass
@@ -813,3 +861,182 @@ class ProzorPreslovljavanja(tk.Toplevel):
         self.controller.primeni_preslovljavanje(self.promene, self.na_cirilicu.get())
         messagebox.showinfo("Preslovljavanje", "Preslovljeno %d unosa." % n, parent=self)
         self.destroy()
+
+
+class ProzorPregledaUvoza(tk.Toplevel):
+    """Pregled pre uvoza: svi redovi iz fajla, sa kvačicom za svaki.
+
+    - ispravni redovi su označeni
+    - redovi sa greškom su crveni i ne mogu da se označe
+    - redovi koji već postoje (u bazi ili ponovljeni u fajlu) nisu označeni
+    - opština koje nema na spisku je žuta, uz predlog
+    """
+
+    KVACICA, PRAZNO, ZABRANJENO = "☑", "☐", "✖"
+
+    def __init__(self, parent: tk.Widget, stavke: List[Dict], naslov: str, uvezi,
+                 napomene: Optional[List[str]] = None) -> None:
+        super().__init__(parent)
+        from model.validacije import datum_za_prikaz as prikaz_datuma
+        self.stavke = stavke
+        self.uvezi = uvezi            # funkcija(lista_unosa) -> bool (True = uvezeno)
+        self.title("Pregled uvoza — " + naslov)
+        self.geometry("1000x600")
+        self.minsize(760, 420)
+        self.transient(parent)
+        self.oznaceno = [not s["greske"] and not s["postoji"] for s in stavke]
+
+        gore = ttk.Frame(self, padding=(10, 10, 10, 4))
+        gore.pack(fill="x")
+        ttk.Label(gore, text="Pročitano redova: %d. Označite koje uvozite (klik na red ili "
+                  "razmaknica), pa kliknite „Uvezi označene“." % len(stavke)).pack(anchor="w")
+        for n in napomene or []:
+            ttk.Label(gore, text=n, foreground="#b35900").pack(anchor="w")
+
+        dole = ttk.Frame(self, padding=10)
+        dole.pack(fill="x", side="bottom")
+        ttk.Button(dole, text="Označi sve", command=lambda: self._sve(True)).pack(side="left")
+        ttk.Button(dole, text="Poništi sve", command=lambda: self._sve(False)).pack(side="left", padx=6)
+        self.dugme_opstine = ttk.Button(dole, text="Ispravi opštine po predlogu",
+                                        command=self._ispravi_opstine)
+        self.dugme_opstine.pack(side="left", padx=6)
+        self.dugme_uvezi = ttk.Button(dole, text="Uvezi označene", command=self._uvezi)
+        self.dugme_uvezi.pack(side="right")
+        ttk.Button(dole, text="Odustani", command=self.destroy).pack(side="right", padx=6)
+        self.brojac = ttk.Label(dole, text="")
+        self.brojac.pack(side="right", padx=12)
+
+        legenda = ttk.Frame(self, padding=(10, 0))
+        legenda.pack(fill="x", side="bottom")
+        for tekst, boja in (("greška — ne može da se uveze", "#f8d0d0"),
+                            ("već postoji — nije označen", "#e4e4e4"),
+                            ("proverite opštinu / upozorenje", "#fff1c2")):
+            tk.Label(legenda, text="  " + tekst + "  ", background=boja,
+                     foreground="#000000").pack(side="left", padx=(0, 6))
+
+        sredina = ttk.Frame(self, padding=(10, 4))
+        sredina.pack(fill="both", expand=True)
+        kolone = ("uvoz", "red", "id", "ime", "opstina", "datum", "iznos", "napomena")
+        self.tree = ttk.Treeview(sredina, columns=kolone, show="headings", selectmode="extended")
+        for k, naslov_k, sirina, rastegni in (
+                ("uvoz", "Uvoz", 46, False), ("red", "Red", 60, False),
+                ("id", "JMBG / PIB", 110, False), ("ime", "Ime / naziv", 170, True),
+                ("opstina", "Opština", 120, True), ("datum", "Datum OD", 85, False),
+                ("iznos", "Iznos", 80, False), ("napomena", "Napomena", 280, True)):
+            self.tree.heading(k, text=naslov_k)
+            self.tree.column(k, width=sirina, stretch=rastegni,
+                             anchor="center" if k == "uvoz" else ("e" if k == "iznos" else "w"))
+        self.tree.tag_configure("greska", background="#f8d0d0", foreground="#000000")
+        self.tree.tag_configure("postoji", background="#e4e4e4", foreground="#555555")
+        self.tree.tag_configure("pazi", background="#fff1c2", foreground="#000000")
+        klizac = ttk.Scrollbar(sredina, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=klizac.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        klizac.pack(side="right", fill="y")
+
+        self._prikaz_datuma = prikaz_datuma
+        for i, _ in enumerate(stavke):
+            self.tree.insert("", "end", iid=str(i))
+        self._osvezi_sve_redove()
+
+        self.tree.bind("<ButtonRelease-1>", self._klik)
+        self.tree.bind("<space>", self._razmaknica)
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.grab_set()
+
+    # --- prikaz -------------------------------------------------------------
+    def _napomena(self, s: Dict) -> str:
+        delovi = []
+        if s["greske"]:
+            delovi.append(" ".join(s["greske"]))
+        if s["postoji"]:
+            delovi.append(s["postoji"])
+        if s["opstina"]:
+            delovi.append("Opština: " + s["opstina"])
+        delovi += s["upozorenja"]
+        return " | ".join(delovi)
+
+    def _osvezi_red(self, i: int) -> None:
+        s = self.stavke[i]
+        p = s["podaci"]
+        if s["greske"]:
+            znak, oznaka = self.ZABRANJENO, ("greska",)
+        else:
+            znak = self.KVACICA if self.oznaceno[i] else self.PRAZNO
+            oznaka = ("postoji",) if s["postoji"] else (
+                ("pazi",) if s["opstina"] or s["upozorenja"] else ())
+        iznos = p.get("iznos_prometa", "")
+        if isinstance(iznos, int):
+            iznos = format(iznos, ",").replace(",", ".")
+        self.tree.item(str(i), tags=oznaka, values=(
+            znak, s["oznaka"].replace("Red ", ""), p.get("identifikator", ""),
+            p.get("ime_naziv", ""), p.get("opstina", ""),
+            self._prikaz_datuma(p.get("datum", "")), iznos, self._napomena(s)))
+
+    def _osvezi_sve_redove(self) -> None:
+        for i in range(len(self.stavke)):
+            self._osvezi_red(i)
+        self._osvezi_brojac()
+
+    def _osvezi_brojac(self) -> None:
+        n = sum(self.oznaceno)
+        dozvoljeno = sum(1 for s in self.stavke if not s["greske"])
+        gresaka = len(self.stavke) - dozvoljeno
+        tekst = "Označeno: %d od %d" % (n, len(self.stavke))
+        if gresaka:
+            tekst += " (sa greškom: %d)" % gresaka
+        self.brojac.config(text=tekst)
+        self.dugme_uvezi.config(text="Uvezi označene (%d)" % n)
+        self.dugme_uvezi.state(["!disabled"] if n else ["disabled"])
+        ima_predloga = any(self._predlog(s) for s in self.stavke)
+        self.dugme_opstine.state(["!disabled"] if ima_predloga else ["disabled"])
+
+    # --- izbor --------------------------------------------------------------
+    def prebaci(self, i: int) -> None:
+        if self.stavke[i]["greske"]:
+            return
+        self.oznaceno[i] = not self.oznaceno[i]
+        self._osvezi_red(i)
+        self._osvezi_brojac()
+
+    def _klik(self, e: tk.Event) -> None:
+        if self.tree.identify_region(e.x, e.y) != "cell":
+            return
+        red = self.tree.identify_row(e.y)
+        if red and not (e.state & 0x0001 or e.state & 0x0004 or e.state & 0x0008):
+            self.prebaci(int(red))
+
+    def _razmaknica(self, e: tk.Event) -> str:
+        for red in self.tree.selection():
+            self.prebaci(int(red))
+        return "break"
+
+    def _sve(self, stanje: bool) -> None:
+        self.oznaceno = [stanje and not s["greske"] for s in self.stavke]
+        self._osvezi_sve_redove()
+
+    @staticmethod
+    def _predlog(s: Dict) -> Optional[str]:
+        from model.opstine import predlog_opstine
+        return predlog_opstine(s["podaci"].get("opstina", "")) if s["opstina"] else None
+
+    def _ispravi_opstine(self) -> None:
+        promene = [(i, self._predlog(s)) for i, s in enumerate(self.stavke) if self._predlog(s)]
+        if not promene:
+            return
+        primeri = "\n".join("  %s → %s" % (self.stavke[i]["podaci"]["opstina"], p)
+                            for i, p in promene[:8])
+        if len(promene) > 8:
+            primeri += "\n  ..."
+        if not messagebox.askyesno("Opštine", "Ispraviti opštinu u %d redova?\n\n%s"
+                                   % (len(promene), primeri), parent=self):
+            return
+        for i, predlog in promene:
+            self.stavke[i]["podaci"]["opstina"] = predlog
+            self.stavke[i]["opstina"] = None
+        self._osvezi_sve_redove()
+
+    def _uvezi(self) -> None:
+        izabrani = [s["podaci"] for s, o in zip(self.stavke, self.oznaceno) if o]
+        if izabrani and self.uvezi(izabrani):
+            self.destroy()

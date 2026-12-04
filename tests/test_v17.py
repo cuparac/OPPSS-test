@@ -411,6 +411,34 @@ class TestPreslovljavanje(Osnova):
         self.assertEqual(len(self.db.predlog_preslovljavanja(na_cirilicu=False)), 2)
 
 
+class TestUvozSaPregledom(Osnova):
+    def test_pripremi_i_uvezi_izabrane(self):
+        self.db.dodaj_osobu(unos(datum="2026-01-05", datum_do="2026-01-05", iznos_prometa=100))
+        redovi = [("Red 2", unos(opstina="Sabac", datum="01.03.2026", datum_do="01.03.2026")),
+                  ("Red 3", unos(datum="05.01.2026", datum_do="05.01.2026", iznos_prometa=100)),
+                  ("Red 4", unos(opstina="Sabac", datum="01.03.2026", datum_do="01.03.2026")),
+                  ("Red 5", unos(datum="31.02.2026"))]
+        st = self.db.pripremi_uvoz(redovi)
+        self.assertEqual([bool(s["greske"]) for s in st], [False, False, False, True])
+        self.assertEqual([s["postoji"] for s in st][:3],
+                         ["", "već postoji u bazi", "isti red se ponavlja u fajlu"])
+        self.assertIn("Šabac", st[0]["opstina"])
+        self.assertEqual(self.db.broj_unosa(), 1)            # pregled ništa ne upisuje
+        r = self.db.uvezi_pripremljene([st[0]["podaci"]])
+        self.assertEqual((r["uvezeno"], self.db.broj_unosa()), (1, 2))
+        with self.assertRaises(GreskaUvoza):
+            self.db.uvezi_pripremljene([st[3]["podaci"]])
+
+    def test_provera_opstina(self):
+        from model.opstine import predlog_opstine, proveri_opstinu
+        self.assertIsNone(proveri_opstinu("Šabac"))
+        self.assertIsNone(proveri_opstinu("Палилула"))
+        self.assertIsNone(proveri_opstinu("Moje Selo", poznate=["Moje Selo"]))
+        self.assertEqual(predlog_opstine("Sabac"), "Šabac")
+        self.assertEqual(predlog_opstine("Нови Сат"), "Нови Сад")
+        self.assertIn("nije na spisku", proveri_opstinu("Gornje Selo"))
+
+
 class TestAzuriranje(unittest.TestCase):
     def test_poredjenje_verzija(self):
         from model.azuriranje import novija_od
@@ -419,6 +447,15 @@ class TestAzuriranje(unittest.TestCase):
         self.assertFalse(novija_od("v17.3", "17.3"))
         self.assertFalse(novija_od("v17.2", "17.3"))
         self.assertFalse(novija_od("", "17.3"))
+
+    def test_razlog_greske(self):
+        import ssl
+        import urllib.error
+        import model.azuriranje as az
+        e = urllib.error.URLError(ssl.SSLCertVerificationError("CERTIFICATE_VERIFY_FAILED"))
+        with mock.patch.object(az.urllib.request, "urlopen", side_effect=e):
+            self.assertIsNone(az.najnovija_verzija())
+        self.assertIn("sertifikat", az.poslednja_greska)
 
     def test_bez_interneta_vraca_none(self):
         import model.azuriranje as az
@@ -537,6 +574,77 @@ class TestGui(unittest.TestCase):
             self.assertEqual(len(greske), 1)  # samo poruka za nemoguć datum
         view.destroy()
         db.zatvori()
+
+
+
+class TestForma(unittest.TestCase):
+    """Forma za unos u pravom prozoru (preskače se bez ekrana)."""
+
+    def setUp(self):
+        if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+            self.skipTest("nema ekrana")
+        self.tmp = tempfile.mkdtemp()
+        self.env = mock.patch.dict(os.environ, {"OPPS_PODACI": os.path.join(self.tmp, "p")})
+        self.env.start()
+        from controller import Controller
+        from view.main_window import MainWindow
+        self.db = Database()
+        pid = self.db.dodaj_podnosioca(PODNOSILAC, "2026")
+        self.db.postavi_kontekst(pid, "2026")
+        self.view = MainWindow()
+        self.c = Controller(self.db, self.view)
+        self.view.controller = self.c
+        self.view.db = self.db
+
+    def tearDown(self):
+        self.view.destroy()
+        self.db.zatvori()
+        self.env.stop()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_podrazumevano_i_strelice(self):
+        win = self.view.forma_osobe()
+        e = self.view._poslednja_forma
+        self.assertEqual((e["vrsta_tip"].get(), e["id_tip"].get()), ("Sekundarne sirovine", "JMBG"))
+        e["vrsta_tip"].focus_force()
+        self.view.update()
+        e["vrsta_tip"].event_generate("<Up>")
+        self.assertEqual(e["vrsta_tip"].get(), "Poljoprivredni proizvodi/usluge")
+        win.destroy()
+
+    def test_izmena_cuva_vrstu_i_ne_brise_jmbg(self):
+        self.db.dodaj_osobu(unos(vrsta_prometa="1", vrsta_identifikatora="1"))
+        o = self.db.ucitaj_ljude()[0]
+        win = self.view.forma_osobe(o, o["id"])
+        e = self.view._poslednja_forma
+        self.assertEqual((e["vrsta_tip"].get(), e["id_tip"].get()),
+                         ("Poljoprivredni proizvodi/usluge", "JMBG"))
+        e["id_tip"].set("PIB")
+        e["id_tip"].event_generate("<<ComboboxSelected>>")
+        self.view.update()
+        e["identifikator"].event_generate("<KeyRelease>", keysym="a")
+        self.assertEqual(e["identifikator"].get(), JMBG)   # 13 cifara ostaje
+        win.destroy()
+
+    def test_predlozi_opstina(self):
+        win = self.view.forma_osobe()
+        polje = self.view._poslednja_forma["opstina"]
+        polje.focus_force()
+        self.view.update()
+        polje.insert(0, "kra")
+        polje.event_generate("<KeyRelease>", keysym="a")
+        self.assertEqual(polje.predlozi(), ["Kragujevac", "Kraljevo"])
+        polje.event_generate("<Down>")
+        polje.event_generate("<Return>")
+        self.assertEqual(polje.get(), "Kragujevac")
+        win.destroy()
+
+    def test_duplikat_prvo_dodaj_kao_novi(self):
+        from view.dialogs import ProzorDuplikata
+        d = ProzorDuplikata(self.view, JMBG, "2026-03-01", unos(), blokiraj=False)
+        self.assertIn("Dodaj kao novi", d._dugmad[0].cget("text"))
+        d._potvrdi_izbor()
+        self.assertEqual(d.rezultat, "dodaj")
 
 
 if __name__ == "__main__":

@@ -7,3 +7,5 @@ reportlab
 # Uvoz/izvoz Excel-a: .xlsx (openpyxl) i stari .xls (xlrd) — bez njih radi CSV
 openpyxl
 xlrd
+# Sertifikati za https (provera nove verzije u spakovanom programu)
+certifi
