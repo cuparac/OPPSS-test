@@ -4,15 +4,28 @@ Sve značajne izmene OPPSS Generatora su dokumentovane u ovom fajlu.
 
 ---
 
-## [17.3] — 2026-12-04
+## [17.4] — 2026-12-04
 
-### Dopuna (posle objave)
+### Novo
+- **Preslovljavanje unosa na ćirilicu ili latinicu** (Alat → Preslovi unose).
+  - Pre primene se prikazuje pregled svih izmena („Sada“ → „Posle“), za izabranu
+    godinu ili sve godine podnosioca.
+  - Menjaju se ime/naziv, opština, adresa i naziv gazdinstva; JMBG, telefon,
+    datumi, iznos i e-pošta se ne diraju.
+  - Pravi se backup, sve ide u jednoj transakciji i može da se poništi (Ctrl+Z).
+  - Latinica bez kvačica („Sabac“) se označi žuto, jer se preslovljava doslovno.
+  - Rimski brojevi („Petra I“) i reči sa q, w, x, y („Max“) ostaju na latinici;
+    „ЉУБОВИЈА“ postaje „LJUBOVIJA“.
 - **Ćirilica:** spisak opština i na ćirilici (po azbuci). Pismo spiska prati
   dosadašnje unose i pismo kojim se kuca.
 - **Pretraga bez obzira na pismo, kvačice i velika slova:** `sab` = `Šab` = `шаб`
-  (ranije SQLite `LIKE` nije razlikovao ni velika i mala ćirilična slova).
+  (ranije „шабац“ nije nalazio „Шабац“).
 - Uvoz iz Excel-a razume ćirilične nazive kolona i vrednosti (`Општина`, `ЈМБГ`, `пољопривредни`).
 - Novi README.
+
+---
+
+## [17.3] — 2026-12-04
 
 ### Novo
 - **Uvoz iz Excel-a** (`.xlsx` preko openpyxl, stari `.xls` preko xlrd) i iz CSV-a

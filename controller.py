@@ -22,12 +22,15 @@ from model import (Database, GreskaPrijave, GreskaUvoza, VRSTE_IDENTIFIKATORA,
 from model.putanje import folder_podataka, folder_programa
 from model.verzija import VERZIJA
 from view.dialogs import (ProzorFiltera, ProzorGresaka, ProzorPodnosioca,
-                          ProzorPretrage, ProzorStatistike)
+                          ProzorPreslovljavanja, ProzorPretrage, ProzorStatistike)
 
 if TYPE_CHECKING:
     from view.main_window import MainWindow
 
 logger = logging.getLogger(__name__)
+
+
+_NAZIV_OPERACIJE = {"preslovi": "preslovljavanje"}
 
 
 class UndoStack:
@@ -58,6 +61,8 @@ class UndoStack:
             db.vrati_unos(p) if unazad else db.obrisi_osobu(p["id"])
         elif operacija == "izmeni":
             db.izmeni_osobu(p["stari"]["id"], p["stari"] if unazad else p["novi"])
+        elif operacija == "preslovi":
+            db.izmeni_vise([x["stari" if unazad else "novi"] for x in p])
         elif operacija == "zameni":
             if unazad:
                 db.obrisi_osobu(p["novi"]["id"])
@@ -72,7 +77,7 @@ class UndoStack:
         operacija, p = self.undo_stack.pop()
         self._primeni(db, operacija, p, unazad=True)
         self.redo_stack.append((operacija, p))
-        return "Poništeno: " + operacija
+        return "Poništeno: " + _NAZIV_OPERACIJE.get(operacija, operacija)
 
     def redo(self, db: Database) -> Optional[str]:
         if not self.redo_stack:
@@ -80,7 +85,7 @@ class UndoStack:
         operacija, p = self.redo_stack.pop()
         self._primeni(db, operacija, p, unazad=False)
         self.undo_stack.append((operacija, p))
-        return "Ponovljeno: " + operacija
+        return "Ponovljeno: " + _NAZIV_OPERACIJE.get(operacija, operacija)
 
 
 def _bezbedno_ime(tekst: str) -> str:
@@ -494,6 +499,22 @@ class Controller:
     def statistika(self) -> None:
         if self._ima_kontekst():
             ProzorStatistike(self.view, self.db)
+
+    def preslovljavanje(self) -> None:
+        if self._ima_kontekst():
+            ProzorPreslovljavanja(self.view, self)
+
+    def primeni_preslovljavanje(self, promene: List[Dict[str, Any]], na_cirilicu: bool) -> int:
+        """Backup, pa sve izmene u jednoj transakciji; može da se poništi (Ctrl+Z)."""
+        if not promene:
+            return 0
+        self.db.backup("pre_preslovljavanja")
+        self.db.izmeni_vise([x["novi"] for x in promene])
+        self.undo_stack.push("preslovi", promene)
+        self.view.osvezi_sve()
+        logger.info("Preslovljeno %d unosa na %s", len(promene),
+                    "ćirilicu" if na_cirilicu else "latinicu")
+        return len(promene)
 
     def pretraga_po_id(self) -> None:
         sel = self.view.tree.selection()

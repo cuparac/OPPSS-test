@@ -110,6 +110,8 @@ class MainWindow(tk.Tk):
         alat_meni.add_command(label="Pretraga (Ctrl+F)", command=self.pretraga)
         alat_meni.add_command(label="Napredni filteri", command=self.otvori_filtere)
         alat_meni.add_command(label="Statistika", command=self.statistika)
+        alat_meni.add_command(label="Preslovi unose (ćirilica / latinica)...",
+                              command=self.preslovljavanje)
         alat_meni.add_separator()
         alat_meni.add_command(label="Prenesi staru bazu (baza_GGGG.db)...", command=self.prenesi_staru_bazu)
         alat_meni.add_command(label="Otvori folder sa podacima", command=self.otvori_folder_podataka)
@@ -384,6 +386,10 @@ class MainWindow(tk.Tk):
         """Delegira CSV export Controller-u."""
         if self.controller:
             self.controller.export_csv()
+
+    def preslovljavanje(self) -> None:
+        if self.controller:
+            self.controller.preslovljavanje()
 
     def export_xlsx(self) -> None:
         if self.controller:

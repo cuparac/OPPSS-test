@@ -693,3 +693,123 @@ class ProzorDuplikata(tk.Toplevel):
         except Exception:
             pass
         self.destroy()
+
+
+class ProzorPreslovljavanja(tk.Toplevel):
+    """Preslovljavanje unosa na ćirilicu ili latinicu, uz pregled pre primene.
+
+    Menjaju se samo ime/naziv, opština, adresa i naziv gazdinstva. Pre primene
+    se pravi backup, a sve može da se poništi (Ctrl+Z).
+    """
+
+    NAZIVI_POLJA = {"ime_naziv": "Ime / naziv", "opstina": "Opština", "adresa": "Adresa",
+                    "naziv_gazdinstva": "Naziv gazdinstva"}
+
+    def __init__(self, parent: tk.Widget, controller) -> None:
+        super().__init__(parent)
+        from model.pismo import je_cirilica
+        self.controller = controller
+        self.db: Database = controller.db
+        self.title("Preslovljavanje: ćirilica / latinica")
+        self.geometry("820x560")
+        self.minsize(640, 420)
+        self.transient(parent)
+
+        # Podrazumevano: suprotno pismu kojim je pisana većina unosa
+        tekst = " ".join("%s %s" % (o.get("ime_naziv", ""), o.get("opstina", ""))
+                         for o in self.db.ucitaj_ljude())
+        self.na_cirilicu = tk.BooleanVar(value=not je_cirilica(tekst))
+        self.sve_godine = tk.BooleanVar(value=False)
+        self.promene: List[Dict] = []
+
+        gore = ttk.Frame(self, padding=10)
+        gore.pack(fill="x")
+        ttk.Label(gore, text="Preslovi na:").grid(row=0, column=0, sticky="w")
+        ttk.Radiobutton(gore, text="ćirilicu (Петар Петровић)", variable=self.na_cirilicu,
+                        value=True, command=self.osvezi).grid(row=0, column=1, sticky="w", padx=8)
+        ttk.Radiobutton(gore, text="latinicu (Petar Petrović)", variable=self.na_cirilicu,
+                        value=False, command=self.osvezi).grid(row=0, column=2, sticky="w", padx=8)
+        ttk.Label(gore, text="Unosi:").grid(row=1, column=0, sticky="w", pady=(6, 0))
+        ttk.Radiobutton(gore, text="samo godina %s" % self.db.godina, variable=self.sve_godine,
+                        value=False, command=self.osvezi).grid(row=1, column=1, sticky="w", padx=8,
+                                                               pady=(6, 0))
+        ttk.Radiobutton(gore, text="sve godine ovog podnosioca", variable=self.sve_godine,
+                        value=True, command=self.osvezi).grid(row=1, column=2, sticky="w", padx=8,
+                                                              pady=(6, 0))
+        ttk.Label(gore, text="Menjaju se samo ime/naziv, opština, adresa i naziv gazdinstva.",
+                  foreground="gray").grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
+
+        dole = ttk.Frame(self, padding=10)
+        dole.pack(fill="x", side="bottom")
+        self.dugme = ttk.Button(dole, text="Preslovi", command=self.primeni)
+        self.dugme.pack(side="right")
+        ttk.Button(dole, text="Zatvori", command=self.destroy).pack(side="right", padx=6)
+        self.opis = ttk.Label(dole, text="")
+        self.opis.pack(side="left")
+
+        self.upozorenje = ttk.Label(self, text="", foreground="#b35900", wraplength=780,
+                                    padding=(10, 0))
+        self.upozorenje.pack(fill="x", side="bottom")
+
+        sredina = ttk.Frame(self, padding=(10, 0))
+        sredina.pack(fill="both", expand=True)
+        kolone = ("godina", "polje", "sada", "posle")
+        self.tree = ttk.Treeview(sredina, columns=kolone, show="headings")
+        for k, naslov, sirina in (("godina", "Godina", 60), ("polje", "Polje", 110),
+                                  ("sada", "Sada", 300), ("posle", "Posle", 300)):
+            self.tree.heading(k, text=naslov)
+            self.tree.column(k, width=sirina, stretch=k in ("sada", "posle"))
+        self.tree.tag_configure("proveri", background="#fff1d6", foreground="#000000")
+        klizac = ttk.Scrollbar(sredina, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=klizac.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        klizac.pack(side="right", fill="y")
+
+        self.osvezi()
+        self.grab_set()
+
+    def osvezi(self) -> None:
+        from model.pismo import ima_latinicu_bez_kvacica
+        na_cir = self.na_cirilicu.get()
+        self.promene = self.db.predlog_preslovljavanja(na_cir, self.sve_godine.get())
+        self.tree.delete(*self.tree.get_children())
+        sumnjivih = 0
+        for p in self.promene:
+            for k in p["polja"]:
+                staro = p["stari"].get(k) or ""
+                proveri = na_cir and ima_latinicu_bez_kvacica(staro)
+                sumnjivih += proveri
+                self.tree.insert("", "end", values=(p["stari"]["godina"], self.NAZIVI_POLJA[k],
+                                                    staro, p["novi"][k]),
+                                 tags=("proveri",) if proveri else ())
+        if self.promene:
+            self.opis.config(text="Biće promenjeno %d unosa (%d polja)." % (
+                len(self.promene), sum(len(p["polja"]) for p in self.promene)))
+            self.dugme.state(["!disabled"])
+        else:
+            self.opis.config(text="Nema šta da se preslovi: sve je već na %s." % (
+                "ćirilici" if na_cir else "latinici"))
+            self.dugme.state(["disabled"])
+        if sumnjivih:
+            self.upozorenje.config(text=(
+                "Pažnja: %d polja (označena) su na latinici bez č, ć, š, ž, đ. Takav tekst se "
+                "preslovljava doslovno, npr. „Sabac“ → „Сабац“, „Djordje“ → „Дјордје“. Proverite "
+                "ih i posle ispravite dvoklikom. Rimski brojevi i reči sa q, w, x, y ostaju "
+                "na latinici." % sumnjivih))
+        else:
+            self.upozorenje.config(text="")
+
+    def primeni(self) -> None:
+        if not self.promene:
+            return
+        n = len(self.promene)
+        if not messagebox.askyesno(
+                "Preslovljavanje",
+                "Preslovi %d unosa na %s?\n\nPre toga se pravi backup, a izmena može da se "
+                "poništi sa Ctrl+Z (Unos → Poništi)." % (
+                    n, "ćirilicu" if self.na_cirilicu.get() else "latinicu"),
+                parent=self):
+            return
+        self.controller.primeni_preslovljavanje(self.promene, self.na_cirilicu.get())
+        messagebox.showinfo("Preslovljavanje", "Preslovljeno %d unosa." % n, parent=self)
+        self.destroy()

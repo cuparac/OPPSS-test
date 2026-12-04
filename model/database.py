@@ -25,7 +25,7 @@ from contextlib import contextmanager
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from .putanje import folder_backupa, putanja_baze
-from .pismo import kljuc_pretrage
+from .pismo import kljuc_pretrage, preslovi
 from .validacije import datum_u_iso, iznos_u_broj, proveri_unos, telefon_cifre
 
 logger = logging.getLogger(__name__)
@@ -406,6 +406,46 @@ class Database:
             c.execute("UPDATE unosi SET %s, izmenjeno = datetime('now', 'localtime') WHERE id = ?"
                       % ", ".join("%s = ?" % k for k in POLJA_UNOSA),
                       [r[k] for k in POLJA_UNOSA] + [id])
+
+    # Polja koja mogu da se preslove (ostala su brojevi, datumi, e-pošta)
+    POLJA_PRESLOVLJAVANJA = ("ime_naziv", "opstina", "adresa", "naziv_gazdinstva")
+
+    def predlog_preslovljavanja(self, na_cirilicu: bool,
+                                sve_godine: bool = False) -> List[Dict[str, Any]]:
+        """Šta bi se promenilo: [{"stari": red, "novi": red, "polja": [...]}].
+
+        Ništa ne menja u bazi — služi za pregled pre primene.
+        """
+        if not self.ima_kontekst():
+            return []
+        pid, god = self._kontekst()
+        if sve_godine:
+            redovi = self.conn.execute(
+                "SELECT * FROM unosi WHERE podnosilac_id = ? ORDER BY godina, id", (pid,))
+        else:
+            redovi = self.conn.execute(
+                "SELECT * FROM unosi WHERE podnosilac_id = ? AND godina = ? ORDER BY id", (pid, god))
+        promene = []
+        for r in redovi:
+            stari = dict(r)
+            novi = dict(stari)
+            polja = []
+            for k in self.POLJA_PRESLOVLJAVANJA:
+                vrednost = preslovi(stari.get(k) or "", na_cirilicu)
+                if vrednost != (stari.get(k) or ""):
+                    novi[k] = vrednost
+                    polja.append(k)
+            if polja:
+                promene.append({"stari": stari, "novi": novi, "polja": polja})
+        return promene
+
+    def izmeni_vise(self, redovi: List[Dict[str, Any]]) -> None:
+        """Upisuje izmenjena polja za više unosa u JEDNOJ transakciji (sve ili ništa)."""
+        with self.transakcija() as c:
+            for r in redovi:
+                c.execute("UPDATE unosi SET %s, izmenjeno = datetime('now', 'localtime') WHERE id = ?"
+                          % ", ".join("%s = ?" % k for k in self.POLJA_PRESLOVLJAVANJA),
+                          [r.get(k) or "" for k in self.POLJA_PRESLOVLJAVANJA] + [r["id"]])
 
     def obrisi_osobu(self, id: int) -> None:
         with self.transakcija() as c:

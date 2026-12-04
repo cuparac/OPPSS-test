@@ -4,7 +4,7 @@ Dnevnik projekta: dokle se stiglo, šta je planirano i šta je odlučeno.
 Ažurira se uz svaku verziju.
 
 **Poslednje ažuriranje:** 04.12.2026.
-**Trenutna verzija:** 17.3 (`model/verzija.py`)
+**Trenutna verzija:** 17.4 (`model/verzija.py`)
 **GitHub:** https://github.com/cuparac/OPPSS-test (javni repo)
 **Glavna grana:** `main` (= v17). Grane `v16` i `v15` ostaju kao istorija.
 **Radni folder na Mac-u:** `~/Desktop/OPPSS/OPPSS-test` (git). Stari folder
@@ -49,7 +49,10 @@ Pravi podaci (baza, backup, log) se **nikad** ne šalju na GitHub (`.gitignore`)
 - klizač u Statistici
 - Mac podaci u Application Support (automatski prenos iz Documents)
 - CI: push na main = samo testovi, tag = build + Release; tag mora = VERZIJA
-- ćirilica: opštine na ćirilici, pretraga bez obzira na pismo, ćirilična Excel zaglavlja (posle objave 17.3, ulazi u 17.4)
+
+### 17.4 (04.12.2026)
+- preslovljavanje unosa na ćirilicu/latinicu (pregled, backup, Ctrl+Z, upozorenje za latinicu bez kvačica)
+- opštine na ćirilici (po azbuci), pretraga bez obzira na pismo, ćirilična Excel zaglavlja
 - novi moderan README
 
 ---

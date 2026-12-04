@@ -99,7 +99,8 @@ ne gubi. Uvoz je „sve ili ništa“, a duplikati se preskaču.
 
 ### 🔤 Ćirilica i latinica
 Unosi mogu biti na bilo kom pismu. Pretraga nalazi **Шабац**
-i kad kucate `sab`. Spisak opština prati pismo kojim pišete.
+i kad kucate `sab`. Postojeći unosi se jednim klikom **preslovljavaju**
+na ćirilicu ili latinicu, uz pregled pre primene.
 
 </td>
 </tr>
@@ -258,11 +259,29 @@ vrsta_prometa;vrsta_identifikatora;identifikator;ime_naziv;opstina;adresa;email_
 | Pretraga | ✅ ne zavisi od pisma, kvačica i velikih slova: `sab` = `Šab` = `шаб` |
 | Spisak opština | ✅ na ćirilici (po azbuci) ili latinici, prema pismu kojim kucate i dosadašnjim unosima |
 | Uvoz iz Excel-a | ✅ ćirilični nazivi kolona i vrednosti |
+| **Preslovljavanje postojećih unosa** | ✅ **Alat → Preslovi unose**, na ćirilicu ili latinicu |
 | E-pošta | samo latinica (pravilo e-pošte) |
 
+### 🔁 Preslovljavanje
+
+**Alat → Preslovi unose (ćirilica / latinica)** prebacuje već upisane unose u jedno pismo:
+
+1. Izaberete **ćirilicu ili latinicu**, i **samo izabranu godinu** ili **sve godine** podnosioca.
+2. Program prikaže **pregled** svake izmene („Sada“ → „Posle“). U bazi se još ništa ne menja.
+3. **Preslovi** napravi backup i upiše sve odjednom. Predomislili ste se? **Ctrl+Z**.
+
+Menjaju se samo ime/naziv, opština, adresa i naziv gazdinstva.
+
+> [!WARNING]
+> Ćirilica → latinica je uvek tačna. Latinica → ćirilica je tačna samo ako je tekst
+> pisan **sa kvačicama**: „Sabac“ postaje „Сабац“, a „Djordje“ postaje „Дјордје“.
+> Takva polja su u pregledu **označena žuto**; ispravite ih posle dvoklikom.
+> Rimski brojevi („Petra I“) i strane reči sa q, w, x, y („Max“) ostaju na latinici.
+
 > [!NOTE]
-> Program ne preslovljava vaše unose: šta upišete, to ide u XML. Statistika „po opštini“
-> zato prikazuje *Шабац* i *Šabac* kao dve stavke ako su pisane različito.
+> Program sam ne menja pismo onoga što upisujete. Šta upišete, to ide u XML. Ako su
+> unosi pisani različito, Statistika „po opštini“ prikazuje *Шабац* i *Šabac* kao dve
+> stavke. Posle preslovljavanja to postaje jedna stavka.
 
 ---
 
@@ -412,6 +431,6 @@ Na Windows-u dvoklik na **`NAPRAVI_EXE.bat`**. Detalji su u [kreiranje_exe_uputs
 
 📖 [CHANGELOG](CHANGELOG.md) · 🗂️ [STATUS projekta](STATUS.md) · 📘 [Zvanično uputstvo Poreske uprave za ePorezi (PDF)](KorisnikouputstvoOPPSS.pdf)
 
-<sub>Licenca MIT · Autor: <a href="https://github.com/cuparac">cuparac</a> · Verzija 17.3</sub>
+<sub>Licenca MIT · Autor: <a href="https://github.com/cuparac">cuparac</a> · Verzija 17.4</sub>
 
 </div>

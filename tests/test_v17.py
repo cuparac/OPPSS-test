@@ -369,6 +369,48 @@ class TestCirilica(Osnova):
                          ("1", "1", "Ниш"))
 
 
+class TestPreslovljavanje(Osnova):
+    def test_preslovi_tekst(self):
+        from model.pismo import ima_latinicu_bez_kvacica, preslovi
+        self.assertEqual(preslovi("Ulica Kralja Petra I bb", True), "Улица Краља Петра I бб")
+        self.assertEqual(preslovi("Agro-Max DOO", True), "Агро-Max ДОО")
+        self.assertEqual(preslovi("ЉУБОВИЈА", False), "LJUBOVIJA")
+        self.assertEqual(preslovi("Џеп", False), "Džep")
+        self.assertTrue(ima_latinicu_bez_kvacica("Sabac"))
+        self.assertFalse(ima_latinicu_bez_kvacica("Šabac"))
+        self.assertFalse(ima_latinicu_bez_kvacica("Шабац"))
+
+    def test_pregled_primena_i_ponisti(self):
+        from controller import UndoStack
+        self.db.dodaj_osobu(unos(ime_naziv="Đorđe Čučković", opstina="Šabac", adresa="Žička 5"))
+        self.db.dodaj_osobu(unos(ime_naziv="Пера", opstina="Ниш", adresa="Улица 1",
+                                 datum="2026-04-01", datum_do="2026-04-02"))
+        self.db.dodaj_godinu(self.pid, "2025")
+        self.db.postavi_kontekst(self.pid, "2025")
+        self.db.dodaj_osobu(unos(ime_naziv="Marko", datum="2025-03-01", datum_do="2025-03-02"))
+        self.db.postavi_kontekst(self.pid, "2026")
+
+        promene = self.db.predlog_preslovljavanja(na_cirilicu=True)
+        self.assertEqual(len(promene), 1)            # ćirilični unos se ne dira
+        self.assertEqual(self.db.ucitaj_ljude()[0]["ime_naziv"], "Đorđe Čučković")  # samo pregled
+        self.assertEqual(len(self.db.predlog_preslovljavanja(True, sve_godine=True)), 2)
+
+        stek = UndoStack()
+        self.db.izmeni_vise([x["novi"] for x in promene])
+        stek.push("preslovi", promene)
+        o = self.db.ucitaj_ljude()[0]
+        self.assertEqual((o["ime_naziv"], o["opstina"], o["adresa"]),
+                         ("Ђорђе Чучковић", "Шабац", "Жичка 5"))
+        self.assertEqual(o["identifikator"], JMBG)  # ostala polja netaknuta
+        self.assertEqual(stek.undo(self.db), "Poništeno: preslovljavanje")
+        self.assertEqual(self.db.ucitaj_ljude()[0]["ime_naziv"], "Đorđe Čučković")
+        stek.redo(self.db)
+        self.assertEqual(self.db.ucitaj_ljude()[0]["ime_naziv"], "Ђорђе Чучковић")
+
+        # Na latinicu: oba unosa u 2026 su sada na ćirilici
+        self.assertEqual(len(self.db.predlog_preslovljavanja(na_cirilicu=False)), 2)
+
+
 class TestAzuriranje(unittest.TestCase):
     def test_poredjenje_verzija(self):
         from model.azuriranje import novija_od
