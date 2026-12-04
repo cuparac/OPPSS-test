@@ -109,7 +109,7 @@ jobs:
           New-Item -ItemType Directory -Force prazan | Out-Null
           Copy-Item $f prazan/opps.exe
           $rez = Join-Path $PWD "samotest.txt"
-          $p = Start-Process -FilePath "prazan/opps.exe" -ArgumentList "--samotest", "`"$rez`"" -Wait -PassThru
+          $p = Start-Process -FilePath "prazan/opps.exe" -ArgumentList "--samotest", "`"$rez`"" -PassThru; $p.WaitForExit()
           if (Test-Path $rez) { Get-Content $rez -Encoding utf8 } else { "Nema fajla sa rezultatom" }
           if ($p.ExitCode -ne 0) { throw "Samoprovera exe nije prosla (kod $($p.ExitCode))" }
           if (Test-Path prazan/podaci) { throw "Samoprovera je napravila folder podaci pored exe" }
@@ -145,28 +145,29 @@ jobs:
 
       - name: Proba installer-a (tiha instalacija, samoprovera, deinstalacija)
         shell: pwsh
+        timeout-minutes: 15
         env:
           OPPS_SAMOTEST_MREZA: "1"
         run: |
           $setup = "izlaz_inst/OPPS_Generator_v17_Setup_${{ matrix.naziv }}.exe"
           $dir = Join-Path $env:RUNNER_TEMP "opps_inst"
-          $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=`"$dir`"", "/TASKS=" -Wait -PassThru
+          $p = Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=`"$dir`"", "/TASKS=" -PassThru; $p.WaitForExit()
           if ($p.ExitCode -ne 0) { throw "Instalacija nije uspela (kod $($p.ExitCode))" }
           Start-Sleep 3
           Get-Process "OPPS Generator" -ErrorAction SilentlyContinue | Stop-Process -Force
           $exe = Join-Path $dir "OPPS Generator.exe"
           if (-not (Test-Path (Join-Path $dir "instalirano.txt"))) { throw "Nema oznake instalirano.txt" }
           $rez = Join-Path $PWD "samotest_inst.txt"
-          $p = Start-Process $exe -ArgumentList "--samotest", "`"$rez`"" -Wait -PassThru
+          $p = Start-Process $exe -ArgumentList "--samotest", "`"$rez`"" -PassThru; $p.WaitForExit()
           Get-Content $rez -Encoding utf8
           if ($p.ExitCode -ne 0) { throw "Samoprovera instalirane verzije nije prošla" }
           # Brzina pokretanja: portable (raspakivanje) prema instaliranoj
-          $t1 = Measure-Command { Start-Process "prazan/opps.exe" -ArgumentList "--samotest", "`"$env:RUNNER_TEMP\a.txt`"" -Wait }
-          $t2 = Measure-Command { Start-Process $exe -ArgumentList "--samotest", "`"$env:RUNNER_TEMP\b.txt`"" -Wait }
+          $t1 = Measure-Command { (Start-Process "prazan/opps.exe" -ArgumentList "--samotest", "`"$env:RUNNER_TEMP\a.txt`"" -PassThru).WaitForExit() }
+          $t2 = Measure-Command { (Start-Process $exe -ArgumentList "--samotest", "`"$env:RUNNER_TEMP\b.txt`"" -PassThru).WaitForExit() }
           "Pokretanje + samoprovera: portable {0:N1} s, instalirana {1:N1} s" -f $t1.TotalSeconds, $t2.TotalSeconds |
             Tee-Object -FilePath brzina.txt
           $un = Join-Path $dir "unins000.exe"
-          $p = Start-Process $un -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          $p = Start-Process $un -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -PassThru; $p.WaitForExit()
           Start-Sleep 3
           if (Test-Path $exe) { throw "Deinstalacija nije obrisala program" }
 
