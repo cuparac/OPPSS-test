@@ -21,9 +21,9 @@ from model import (Database, GreskaPrijave, GreskaUvoza, VRSTE_IDENTIFIKATORA,
                    telefon_cifre, uvezi_staru_bazu)
 from model.pismo import kljuc_pretrage
 from model.putanje import folder_podataka, folder_programa
-from model.verzija import AUTOR, AUTORSKA_PRAVA, VERZIJA
+from model.verzija import VERZIJA
 from view.dialogs import (ProzorFiltera, ProzorGresaka, ProzorPodnosioca,
-                          ProzorAzuriranja, ProzorPoOsobi, ProzorPregledaUvoza, ProzorPreslovljavanja,
+                          ProzorAzuriranja, ProzorOAplikaciji, ProzorPoOsobi, ProzorPregledaUvoza, ProzorPreslovljavanja,
                           ProzorPretrage,
                           ProzorStatistike, ProzorVracanjaBackupa)
 
@@ -617,18 +617,7 @@ class Controller:
             ProzorFiltera(self.view, self.db, self.db.godina)
 
     def prikazi_about(self) -> None:
-        import platform
-        import sys
-        messagebox.showinfo("O aplikaciji",
-                            "OPPS Generator %s\n\n"
-                            "Obaveštenje o prometu poljoprivrednih proizvoda\n"
-                            "i sekundarnih sirovina — XML za ePorezi\n\n"
-                            "Autor: %s\n%s\n\n"
-                            "Baza: %s\nŠema: opps.xsd (zvanična)\n\n"
-                            "Python: %s\nPlatforma: %s"
-                            % (VERZIJA, AUTOR, AUTORSKA_PRAVA, self.db.db_file,
-                               sys.version.split()[0], platform.system()),
-                            parent=self.view)
+        ProzorOAplikaciji(self.view)
 
     # ------------------------------------------------------------------
     # Izvoz / uvoz / izveštaji

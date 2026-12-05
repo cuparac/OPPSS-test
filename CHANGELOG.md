@@ -4,6 +4,16 @@ Sve značajne izmene OPPSS Generatora su dokumentovane u ovom fajlu.
 
 ---
 
+## [17.7.2] — 2026-12-05
+
+### Izmenjeno
+- **O aplikaciji:** novi prozor sa ikonicom programa — naziv i verzija, opis, autor,
+  ispod sličica, a ispod nje autorska prava. Uklonjeni su tehnički podaci (baza, šema,
+  Python, platforma).
+- Ovo je i prva verzija koja stiže **automatskim ažuriranjem** (iz 17.7.1).
+
+---
+
 ## [17.7.1] — 2026-12-05
 
 ### Izmenjeno

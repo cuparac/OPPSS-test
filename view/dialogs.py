@@ -1407,3 +1407,49 @@ class ProzorAzuriranja(tk.Toplevel):
         self.poruka.configure(text="Preuzeto i provereno. Zatvaram program i pokrećem novu verziju...")
         self.update_idletasks()
         self.controller.zavrsi_azuriranje(self.izdanje, stanje["putanja"], self.vrsta)
+
+
+class ProzorOAplikaciji(tk.Toplevel):
+    """O aplikaciji: naziv i verzija, opis, autor, sličica (ikonica), autorska prava."""
+
+    def __init__(self, parent: tk.Widget) -> None:
+        import os
+        from model.putanje import putanja_ikone
+        from model.verzija import AUTOR, AUTORSKA_PRAVA, VERZIJA
+        super().__init__(parent)
+        self.title("O aplikaciji")
+        self.resizable(False, False)
+        self.transient(parent)
+
+        okvir = ttk.Frame(self, padding=(36, 22, 36, 16))
+        okvir.pack(fill="both", expand=True)
+        ttk.Label(okvir, text="OPPS Generator %s" % VERZIJA,
+                  font=("TkDefaultFont", 15, "bold")).pack()
+        ttk.Label(okvir, text="Obaveštenje o prometu poljoprivrednih proizvoda\n"
+                  "i sekundarnih sirovina — XML za ePorezi",
+                  justify="center").pack(pady=(6, 12))
+        ttk.Label(okvir, text="Autor: %s" % AUTOR, font=("TkDefaultFont", 11, "bold")).pack()
+
+        self.slika = None
+        putanja = putanja_ikone("ikona_96.png")
+        if os.path.isfile(putanja):
+            try:
+                self.slika = tk.PhotoImage(file=putanja)
+                ttk.Label(okvir, image=self.slika).pack(pady=10)
+            except tk.TclError:
+                self.slika = None
+        ttk.Label(okvir, text=AUTORSKA_PRAVA).pack(
+            pady=(0 if self.slika else 10, 0))
+
+        dugme = ttk.Button(okvir, text="U redu", command=self.destroy)
+        dugme.pack(pady=(16, 0))
+        dugme.focus_set()
+        self.bind("<Return>", lambda e: self.destroy())
+        self.bind("<Escape>", lambda e: self.destroy())
+
+        # na sredinu glavnog prozora
+        self.update_idletasks()
+        x = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_reqwidth()) // 2
+        y = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_reqheight()) // 3
+        self.geometry("+%d+%d" % (max(x, 0), max(y, 0)))
+        self.grab_set()

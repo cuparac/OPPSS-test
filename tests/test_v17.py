@@ -809,11 +809,26 @@ class TestForma(unittest.TestCase):
         win.destroy()
 
     def test_o_aplikaciji_autor(self):
-        import controller as ctrl
-        with mock.patch.object(ctrl.messagebox, "showinfo") as si:
-            self.c.prikazi_about()
-        self.assertIn("Autor: Milan Janković", si.call_args[0][1])
-        self.assertIn("Sva prava zadržana", si.call_args[0][1])
+        from view.dialogs import ProzorOAplikaciji
+        d = ProzorOAplikaciji(self.view)
+        tekstovi = []
+        stek = [d]
+        while stek:
+            w = stek.pop()
+            stek.extend(w.winfo_children())
+            if w.winfo_class() == "TLabel":
+                tekstovi.append(str(w.cget("text")) or "<slika>")
+        sve = "\n".join(reversed(tekstovi))
+        self.assertIsNotNone(d.slika)
+        self.assertEqual((d.slika.width(), d.slika.height()), (96, 96))
+        # redosled: autor, sličica, autorska prava; bez baze/Python-a/platforme
+        poredak = [t for t in reversed(tekstovi)]
+        i_autor = next(i for i, t in enumerate(poredak) if t.startswith("Autor: Milan Janković"))
+        self.assertEqual(poredak[i_autor + 1], "<slika>")
+        self.assertIn("Sva prava zadržana", poredak[i_autor + 2])
+        for nema in ("Baza", "Python", "Platforma", "Šema"):
+            self.assertNotIn(nema, sve)
+        d.destroy()
 
     def test_duplikat_prvo_dodaj_kao_novi(self):
         from view.dialogs import ProzorDuplikata

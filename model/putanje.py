@@ -105,13 +105,16 @@ def folder_dokumenata() -> str:
     return os.path.join(os.path.expanduser("~"), "Documents")
 
 
-def putanja_ikone() -> str:
-    """PNG ikonica prozora (spakovana uz program ili iz ``ikone/`` u projektu)."""
+def putanja_ikone(ime: str = "ikona.png") -> str:
+    """PNG ikonica (spakovana uz program ili iz ``ikone/`` u projektu).
+
+    ``ikona.png`` (256 px) je ikonica prozora, ``ikona_96.png`` sličica u „O aplikaciji“.
+    """
     baza = getattr(sys, "_MEIPASS", None)
-    if baza and os.path.isfile(os.path.join(baza, "ikona.png")):
-        return os.path.join(baza, "ikona.png")
+    if baza and os.path.isfile(os.path.join(baza, ime)):
+        return os.path.join(baza, ime)
     return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                        "ikone", "ikona.png")
+                        "ikone", ime)
 
 
 def folder_podataka() -> str:

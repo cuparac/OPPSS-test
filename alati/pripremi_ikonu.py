@@ -5,6 +5,7 @@ pretvara u providnu (meka ivica), iseče sliku na kvadrat i napravi:
 
 - ``ikone/ikona_1024.png``  — velika (README)
 - ``ikone/ikona.png``       — 256 px, ikonica prozora (spakuje se uz program)
+- ``ikone/ikona_96.png``    — 96 px, sličica u prozoru „O aplikaciji“ (spakuje se uz program)
 - ``ikone/ikona.ico``       — Windows .exe i installer (16–256 px)
 - ``ikone/ikona.icns``      — Mac aplikacija (samo na Mac-u, preko iconutil)
 
@@ -59,6 +60,7 @@ def main() -> None:
     velika = izvor.resize((1024, 1024), Image.LANCZOS)
     velika.save(os.path.join(FOLDER, "ikona_1024.png"), optimize=True)
     velika.resize((256, 256), Image.LANCZOS).save(os.path.join(FOLDER, "ikona.png"), optimize=True)
+    velika.resize((96, 96), Image.LANCZOS).save(os.path.join(FOLDER, "ikona_96.png"), optimize=True)
     velika.save(os.path.join(FOLDER, "ikona.ico"),
                 sizes=[(16, 16), (20, 20), (24, 24), (32, 32), (40, 40), (48, 48),
                        (64, 64), (128, 128), (256, 256)])

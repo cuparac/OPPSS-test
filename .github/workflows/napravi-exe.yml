@@ -92,7 +92,7 @@ jobs:
         run: >
           python -m PyInstaller --noconfirm --clean --onefile --windowed
           --name "OPPS_Generator_v17_Windows_${{ matrix.naziv }}"
-          --add-data "opps.xsd;." --add-data "ikone/ikona.png;."
+          --add-data "opps.xsd;." --add-data "ikone/ikona.png;." --add-data "ikone/ikona_96.png;."
           --icon ikone/ikona.ico
           --version-file build/verzija_exe.txt
           opps_generator_gui.py
@@ -121,7 +121,7 @@ jobs:
         run: >
           python -m PyInstaller --noconfirm --clean --onedir --windowed
           --name "OPPS Generator" --distpath dist_inst --workpath build_inst
-          --add-data "opps.xsd;." --add-data "ikone/ikona.png;."
+          --add-data "opps.xsd;." --add-data "ikone/ikona.png;." --add-data "ikone/ikona_96.png;."
           --icon ikone/ikona.ico
           --version-file build/verzija_exe.txt
           opps_generator_gui.py
@@ -226,7 +226,7 @@ jobs:
         run: >
           python -m PyInstaller --noconfirm --clean --windowed --target-arch ${{ matrix.arch }}
           --name "OPPS Generator" --osx-bundle-identifier rs.opps.generator
-          --add-data "$PWD/opps.xsd:." --add-data "$PWD/ikone/ikona.png:."
+          --add-data "$PWD/opps.xsd:." --add-data "$PWD/ikone/ikona.png:." --add-data "$PWD/ikone/ikona_96.png:."
           --icon ikone/ikona.icns
           opps_generator_gui.py
 

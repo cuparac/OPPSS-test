@@ -71,6 +71,7 @@ echo === 5/5 Pravim i proveravam exe ===
     --name "OPPS_Generator_v17_Windows_%BITA%bit" ^
     --add-data "opps.xsd;." ^
     --add-data "ikone/ikona.png;." ^
+    --add-data "ikone/ikona_96.png;." ^
     --icon "ikone\ikona.ico" ^
     opps_generator_gui.py
 if errorlevel 1 goto :greska

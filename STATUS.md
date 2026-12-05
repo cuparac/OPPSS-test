@@ -4,7 +4,7 @@ Dnevnik projekta: dokle se stiglo, šta je planirano i šta je odlučeno.
 Ažurira se uz svaku verziju.
 
 **Poslednje ažuriranje:** 05.12.2026.
-**Trenutna verzija:** 17.7.1 (`model/verzija.py`)
+**Trenutna verzija:** 17.7.2 (`model/verzija.py`)
 **GitHub:** https://github.com/cuparac/OPPSS-test (javni repo)
 **Glavna grana:** `main` (= v17). Grane `v16` i `v15` ostaju kao istorija.
 **Radni folder na Mac-u:** `~/Desktop/OPPSS/OPPSS-test` (git). Stari folder
@@ -77,13 +77,17 @@ Pravi podaci (baza, backup, log) se **nikad** ne šalju na GitHub (`.gitignore`)
 ### 17.7.1 (05.12.2026)
 - nova ikonica korisnika (ikone/izvor.png), Windows fajlovi nazvani `OPPS_Generator_v17_Windows_…` (17.7 → 17.7.1 ručno, posle toga automatski)
 
+### 17.7.2 (05.12.2026)
+- O aplikaciji: prozor sa ikonicom (autor → sličica → autorska prava), bez tehničkih podataka
+- proba automatskog ažuriranja 17.7.1 → 17.7.2
+
 ---
 
 ## Planirano / ideje
 
 | Stavka | Status |
 |---|---|
-| Ispravka već predate prijave (`IspravkaObavestenja`) | odloženo („možda kasnije“) |
+| Ispravka već predate prijave (`IspravkaObavestenja`) | kasnije — ispravka sadrži SVE unose i zamenjuje staru u celosti; ID prijave je broj (JBIPKojaSeMenja) |
 | Zaštita ličnih podataka (šifrovanje diska, lozinka programa) | objašnjeno, čeka odluku |
 | CLI verzija nad `model/` paketom | nije potrebno za sada |
 | Potpisivanje .exe / Mac aplikacije sertifikatom | **ne** — preskupo za ličnu upotrebu; ima smisla samo ako se program prodaje |
