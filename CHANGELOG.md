@@ -4,6 +4,31 @@ Sve značajne izmene OPPSS Generatora su dokumentovane u ovom fajlu.
 
 ---
 
+## [17.7.3] — 2026-12-25
+
+### Novo
+- **Forma za unos u jednoj koloni**, podeljena na „Osoba“, „Promet“ i „Gazdinstvo“. Kursor
+  je odmah na broju (JMBG). Gazdinstvo je sklopljeno i samo se otvara za poljoprivredne
+  proizvode ili kad ima podataka.
+- **Brza pretraga iznad tabele** po imenu, JMBG-u i opštini (Ctrl+F), dok kucate.
+  Dosadašnji prozor za pretragu je u meniju Alat → Detaljna pretraga.
+- **Desni klik na unos:** Novi unos za ovu osobu, Dupliraj unos, Svi unosi ove osobe,
+  Prikaži samo ovu osobu, Kopiraj ceo red (za Excel).
+- Izabrana svetla ili tamna tema se pamti.
+
+### Izmenjeno
+- Glavni prozor: istaknuta dugmad „Dodaj unos“ i „Napravi XML prijavu“, iznosi poravnati
+  desno, redovi naizmenično obojeni, drugi datum se vidi samo kad se razlikuje.
+- „Obriši SVE“ je samo u meniju Unos, da se ne klikne greškom.
+- Dugmad za strane se vide samo kad ima više od 100 unosa.
+
+### Ispravljeno
+- Pri izmeni unosa, prolazak kroz polje JMBG je mogao da zameni ime i adresu podacima iz
+  novijeg unosa iste osobe.
+- „Kopiraj identifikator“ je gubio nulu na početku JMBG-a.
+
+---
+
 ## [17.7.2] — 2026-12-05
 
 ### Izmenjeno

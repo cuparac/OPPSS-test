@@ -154,7 +154,7 @@ class Kalendar(tk.Toplevel):
         self.godina, self.mesec = d.year, d.month
         okvir = tk.Frame(self, bd=1, relief="solid", bg="white")
         okvir.pack()
-        self.naslov = tk.Label(okvir, font=("Segoe UI", 10, "bold"), bg="white")
+        self.naslov = tk.Label(okvir, font=("Segoe UI", 10, "bold"), bg="white", fg="#1c2733")
         self.naslov.pack(fill="x", padx=5, pady=(5, 0))
         nav = tk.Frame(okvir, bg="white")
         nav.pack(fill="x", pady=2)
@@ -204,13 +204,13 @@ class Kalendar(tk.Toplevel):
         self.naslov.config(text=self.MESECI[self.mesec - 1] + " " + str(self.godina))
         for col, ime in enumerate(self.DANI):
             tk.Label(self.gf, text=ime, width=4, anchor="center",
-                     font=("Segoe UI", 8, "bold"), bg="white").grid(row=0, column=col)
+                     font=("Segoe UI", 8, "bold"), bg="white", fg="#1c2733").grid(row=0, column=col)
         start = datetime.date(self.godina, self.mesec, 1).weekday()
         dan, red = 1, 1
         import calendar as _cal
         br_dana = _cal.monthrange(self.godina, self.mesec)[1]
         for kol in range(start):
-            tk.Label(self.gf, text="", width=4, bg="white").grid(row=red, column=kol)
+            tk.Label(self.gf, text="", width=4, bg="white", fg="#1c2733").grid(row=red, column=kol)
         for kol in range(start, 7):
             self.dugme(dan, red, kol); dan += 1
         while dan <= br_dana:
@@ -229,7 +229,7 @@ class Kalendar(tk.Toplevel):
             kol: Kolona u grid-u.
         """
         b = tk.Label(self.gf, text=str(dan), width=4, anchor="center",
-                     cursor="hand2", bg="white")
+                     cursor="hand2", bg="white", fg="#1c2733")
         b.grid(row=red, column=kol)
         b.bind("<Button-1>", lambda e, d=dan: self.izaberi(d, self.mesec, self.godina))
         b.bind("<Enter>", lambda e: b.config(background="#cce5ff"))

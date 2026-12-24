@@ -652,6 +652,35 @@ class TestBackupIPrenos(Osnova):
             self.assertNotIn(None, [o[k] for k in dbmod.POLJA_UNOSA])
 
 
+_prozor = None
+
+
+def glavni_prozor():
+    """Jedan glavni prozor za sve testove. Kao i u programu, pravi se samo jednom:
+    Tk 9 na Mac-u ume da padne kad se prozor ugasi pa napravi novi u istom procesu."""
+    global _prozor
+    if _prozor is None:
+        from view.main_window import MainWindow
+        _prozor = MainWindow()
+    return _prozor
+
+
+def ocisti_prozor(view):
+    """Vraća prozor u početno stanje posle testa."""
+    import tkinter
+    for w in view.winfo_children():
+        if isinstance(w, tkinter.Toplevel):
+            w.destroy()
+    for posao in view.tk.splitlist(view.tk.call("after", "info")):
+        view.after_cancel(posao)
+    view.filter = None
+    view.brza_var.set("")
+    view._primeni_pretragu()
+    view.tree.delete(*view.tree.get_children())
+    view.update()
+    view.controller = view.db = None
+
+
 class TestGui(unittest.TestCase):
     """Pokreće pravi prozor i radi kroz formu (bez iskačućih prozora)."""
 
@@ -667,17 +696,15 @@ class TestGui(unittest.TestCase):
     def test_unos_kroz_formu_i_xml(self):
         import tkinter
         try:
-            tkinter.Tk().destroy()
+            view = glavni_prozor()
         except tkinter.TclError:
             self.skipTest("nema ekrana")
         from controller import Controller
-        from view.main_window import MainWindow
         import controller as ctrl
         from view import main_window as mw
 
         db = Database()
         pid = db.dodaj_podnosioca(PODNOSILAC, "2026")
-        view = MainWindow()
         c = Controller(db, view)
         view.controller = c
         view.db = db
@@ -716,7 +743,7 @@ class TestGui(unittest.TestCase):
                 c.generisi()
             self.assertTrue(SEMA.validate(etree.parse(izlaz)), SEMA.error_log)
             self.assertEqual(len(greske), 1)  # samo poruka za nemoguć datum
-        view.destroy()
+        ocisti_prozor(view)
         db.zatvori()
 
 
@@ -731,17 +758,16 @@ class TestForma(unittest.TestCase):
         self.env = mock.patch.dict(os.environ, {"OPPS_PODACI": os.path.join(self.tmp, "p")})
         self.env.start()
         from controller import Controller
-        from view.main_window import MainWindow
         self.db = Database()
         pid = self.db.dodaj_podnosioca(PODNOSILAC, "2026")
         self.db.postavi_kontekst(pid, "2026")
-        self.view = MainWindow()
+        self.view = glavni_prozor()
         self.c = Controller(self.db, self.view)
         self.view.controller = self.c
         self.view.db = self.db
 
     def tearDown(self):
-        self.view.destroy()
+        ocisti_prozor(self.view)
         self.db.zatvori()
         self.env.stop()
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -882,11 +908,11 @@ class TestForma(unittest.TestCase):
 
     def test_raspored_prozora_se_pamti(self):
         import json
-        self.view.geometry("900x600+30+40")
+        self.view.geometry("1080x600+30+40")
         self.view.update()
         self.view.tree.column(self.view.tree["columns"][0], width=177)
         self.view.sacuvaj_raspored()
-        self.assertTrue(self.db.meta("prozor_geometrija").startswith("900x600"))
+        self.assertTrue(self.db.meta("prozor_geometrija").startswith("1080x600"))
         sirine = json.loads(self.db.meta("kolone_tabele"))
         self.assertEqual(sirine[self.view.tree["columns"][0]], 177)
 
@@ -902,6 +928,90 @@ class TestForma(unittest.TestCase):
         d = ProzorAzuriranja(self.view, self.c, izd, "17.7")
         self.assertIn("Otvori stranicu", d.dugme.cget("text"))   # izvorni kod se ne menja sam
         d.destroy()
+
+    # --- 17.7.3: novi izgled ---
+    def _izaberi(self, i=0):
+        self.view.osvezi_sve()
+        red = self.view.tree.get_children()[i]
+        self.view.tree.selection_set(red)
+        return int(red)
+
+    def test_izmena_ne_uzima_podatke_drugog_unosa(self):
+        self.db.dodaj_osobu(unos())
+        self.db.dodaj_osobu(unos(ime_naziv="Drugo Ime", datum="2026-03-09", datum_do="2026-03-09"))
+        o = self.db.ucitaj_unos(self._izaberi())
+        win = self.view.forma_osobe(o, o["id"])
+        e = self.view._poslednja_forma
+        e["identifikator"].focus_force()
+        self.view.update()
+        e["adresa"].focus_force()
+        self.view.update()
+        self.assertEqual(e["ime_naziv"].get(), "Petar Petrović")
+        win.destroy()
+
+    def test_kopiranje_cuva_nulu(self):
+        self.db.dodaj_osobu(unos())
+        self._izaberi()
+        self.view.kopiraj_id()
+        self.assertEqual(self.view.clipboard_get(), JMBG)
+        self.view.kopiraj_red()
+        self.assertIn('="%s"' % JMBG, self.view.clipboard_get().split("\t"))
+
+    def test_brza_pretraga(self):
+        self.db.dodaj_osobu(unos())
+        self.db.dodaj_osobu(unos(identifikator="0101985710005", ime_naziv="Ђорђе Чолић", opstina="Шабац"))
+        broj = lambda t: (self.view.pretrazi_odmah(t), len(self.view.tree.get_children()))[1]
+        self.assertEqual([broj(t) for t in ("djordje", "sabac", "petr", "0101985", "nema", "")][1:],
+                         [1, 1, 1, 0, 2])
+        self.assertIn("2 unosa", self.view.ukupno_label.cget("text"))
+
+    def test_desni_klik_komande(self):
+        self.db.dodaj_osobu(unos())
+        o = self.db.ucitaj_unos(self._izaberi())
+        self.view.napuni_meni_reda(o)
+        m = self.view.context_menu_row
+        stavke = [m.entrycget(i, "label") for i in range(m.index("end") + 1) if m.type(i) == "command"]
+        self.assertEqual(stavke, ["Izmeni unos", "Novi unos za ovu osobu", "Dupliraj unos",
+                                  "Svi unosi ove osobe...", "Prikaži samo ovu osobu", "Kopiraj JMBG",
+                                  "Kopiraj ceo red (za Excel)", "Obriši unos..."])
+
+    def test_novi_za_osobu_dodaje_a_ne_menja(self):
+        self.db.dodaj_osobu(unos())
+        self._izaberi()
+        self.view.novi_za_osobu()
+        e = self.view._poslednja_forma
+        self.assertEqual((e["identifikator"].get(), e["ime_naziv"].get(), e["iznos_prometa"].get()),
+                         (JMBG, "Petar Petrović", ""))
+        for k in ("datum_unos", "datum_do"):
+            e[k].delete(0, "end")
+            e[k].insert(0, "07/07/2026")
+        e["iznos_prometa"].insert(0, "500")
+        self._dugme(e["adresa"].winfo_toplevel(), "Sačuvaj").invoke()
+        self.assertEqual(self.db.broj_unosa(), 2)
+        e["adresa"].winfo_toplevel().destroy()
+
+    def test_gazdinstvo_sklopljeno_i_enter_redosled(self):
+        win = self.view.forma_osobe()
+        e = self.view._poslednja_forma
+        self.view.update()
+        self.assertFalse(e["broj_gazdinstva"].winfo_ismapped())
+        e["iznos_prometa"].focus_force()
+        self.view.update()
+        e["iznos_prometa"].event_generate("<Return>")
+        self.assertIn("Sačuvaj", win.focus_get().cget("text"))      # preskače sklopljeno
+        e["vrsta_tip"].focus_force()
+        self.view.update()
+        e["vrsta_tip"].event_generate("<Up>")
+        self.view.update()
+        self.assertTrue(e["broj_gazdinstva"].winfo_ismapped())
+        win.destroy()
+
+    def test_tema_se_pamti(self):
+        pre = self.view.dark_theme
+        self.view.promeni_temu()
+        self.assertEqual(self.db.meta("tema"), "svetla" if pre else "tamna")
+        self.view.promeni_temu()
+        self.assertEqual(self.view.dark_theme, pre)
 
 
 if __name__ == "__main__":

@@ -324,6 +324,7 @@ class Controller:
         self.view.sort_column = None
         self.view.sort_reverse = False
         self.view.filter = None
+        self.view.brza_var.set("")
         self.view.current_page = 0
         self.view.osvezi_naslove_kolona()
         self.view.osvezi_izbor()
@@ -573,9 +574,9 @@ class Controller:
         if self._ima_kontekst():
             ProzorStatistike(self.view, self.db)
 
-    def pregled_po_osobi(self) -> None:
+    def pregled_po_osobi(self, identifikator: Optional[str] = None) -> None:
         if self._ima_kontekst():
-            ProzorPoOsobi(self.view, self)
+            ProzorPoOsobi(self.view, self, identifikator)
 
     def preslovljavanje(self) -> None:
         if self._ima_kontekst():
@@ -592,18 +593,6 @@ class Controller:
         logger.info("Preslovljeno %d unosa na %s", len(promene),
                     "ćirilicu" if na_cirilicu else "latinicu")
         return len(promene)
-
-    def pretraga_po_id(self) -> None:
-        sel = self.view.tree.selection()
-        if not sel:
-            return
-        osoba = self.db.ucitaj_unos(int(sel[0]))
-        if osoba:
-            win = ProzorPretrage(self.view, self.db)
-            win.kriterijum.set("identifikator")
-            win.vrednost.delete(0, "end")
-            win.vrednost.insert(0, osoba["identifikator"])
-            win.pretrazi()
 
     def otvori_podnosioca(self) -> None:
         dlg = ProzorPodnosioca(self.view, self.db, self.db.podnosilac_id)

@@ -1127,7 +1127,7 @@ class ProzorVracanjaBackupa(tk.Toplevel):
 class ProzorPoOsobi(tk.Toplevel):
     """Pregled po osobi: jedna osoba = jedan JMBG/PIB/EBS (ne ime i prezime)."""
 
-    def __init__(self, parent: tk.Widget, controller) -> None:
+    def __init__(self, parent: tk.Widget, controller, identifikator: Optional[str] = None) -> None:
         super().__init__(parent)
         self.controller = controller
         self.db: Database = controller.db
@@ -1175,7 +1175,7 @@ class ProzorPoOsobi(tk.Toplevel):
         k1 = ttk.Scrollbar(gornji, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=k1.set)
         self.tree.pack(side="left", fill="both", expand=True)
-        k1.pack(side="right", fill="y")
+        k1.pack(side="right", fill="y", before=self.tree)
         podela.add(gornji, weight=3)
 
         donji = ttk.Frame(podela)
@@ -1193,13 +1193,18 @@ class ProzorPoOsobi(tk.Toplevel):
         k2 = ttk.Scrollbar(donji, orient="vertical", command=self.unosi.yview)
         self.unosi.configure(yscrollcommand=k2.set)
         self.unosi.pack(side="left", fill="both", expand=True)
-        k2.pack(side="right", fill="y")
+        k2.pack(side="right", fill="y", before=self.unosi)
         podela.add(donji, weight=2)
 
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._prikazi_unose())
         self.bind("<Escape>", lambda e: self.destroy())
         self.osvezi()
         polje.focus_set()
+        if identifikator:   # „Svi unosi ove osobe“ (desni klik u tabeli)
+            self.trazi.set(identifikator)
+            if self.tree.exists(identifikator):
+                self.tree.selection_set(identifikator)
+                self._prikazi_unose()
 
     @staticmethod
     def _fmt(n: int) -> str:
