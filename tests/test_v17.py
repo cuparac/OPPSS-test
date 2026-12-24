@@ -908,11 +908,12 @@ class TestForma(unittest.TestCase):
 
     def test_raspored_prozora_se_pamti(self):
         import json
-        self.view.geometry("1080x600+30+40")
+        mere = "%dx%d" % self.view.najmanje      # GitHub-ov Windows ima ekran 1024x768
+        self.view.geometry(mere + "+0+0")
         self.view.update()
         self.view.tree.column(self.view.tree["columns"][0], width=177)
         self.view.sacuvaj_raspored()
-        self.assertTrue(self.db.meta("prozor_geometrija").startswith("1080x600"))
+        self.assertTrue(self.db.meta("prozor_geometrija").startswith(mere))
         sirine = json.loads(self.db.meta("kolone_tabele"))
         self.assertEqual(sirine[self.view.tree["columns"][0]], 177)
 

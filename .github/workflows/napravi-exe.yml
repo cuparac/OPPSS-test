@@ -29,7 +29,7 @@ jobs:
       - name: Instalacija paketa
         run: python -m pip install -r requirements.txt
       - name: Testovi
-        run: python -m unittest discover -s tests -v
+        run: python alati/pokreni_testove.py
 
   verzija:
     name: Provera oznake verzije
@@ -83,7 +83,7 @@ jobs:
         run: python -m pip install --only-binary ":all:" matplotlib
 
       - name: Testovi
-        run: python -m unittest discover -s tests -v
+        run: python alati/pokreni_testove.py
 
       - name: Podaci o verziji i autoru za .exe (Properties → Details)
         run: python alati/windows_verzija.py build/verzija_exe.txt
@@ -220,7 +220,7 @@ jobs:
           python -m pip install --force-reinstall --no-deps starinumpy/*.whl
 
       - name: Testovi
-        run: python -m unittest discover -s tests -v
+        run: python alati/pokreni_testove.py
 
       - name: PyInstaller (.app)
         run: >
